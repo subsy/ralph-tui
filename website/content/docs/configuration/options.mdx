@@ -242,6 +242,7 @@ Multi-epic selection is a runtime option. Use repeated `--epic` flags or `--epic
 ## Error Handling
 
 Controls how Ralph responds to task failures.
+If the agent reports an error, Ralph includes it in the failure summary and in any retry or skip messages.
 
 ```toml
 [errorHandling]
