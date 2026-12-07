@@ -15,10 +15,11 @@ import { AgentRegistry } from '../plugins/agents/registry.js';
 import { ClaudeAgentPlugin } from '../plugins/agents/builtin/claude.js';
 import { AntigravityAgentPlugin } from '../plugins/agents/builtin/antigravity.js';
 import { DroidAgentPlugin } from '../plugins/agents/droid/index.js';
-import type { AgentPlugin } from '../plugins/agents/types.js';
+import type { AgentExecutionResult, AgentPlugin } from '../plugins/agents/types.js';
 import type { TrackerPlugin, TrackerTask, TaskFilter } from '../plugins/trackers/types.js';
 import type { RalphConfig } from '../config/types.js';
 import { ExecutionEngine } from './index.js';
+import type { EngineEvent, IterationResult } from './types.js';
 import { Worker } from '../parallel/worker.js';
 import { resolveWorkerProgressFile } from '../logs/progress.js';
 import { resolve } from 'node:path';
@@ -93,7 +94,8 @@ function createMockConfig(): RalphConfig {
 
 function createMockAgent(
   stdout = '',
-  extractAgentText?: AgentPlugin['extractAgentText']
+  extractAgentText?: AgentPlugin['extractAgentText'],
+  overrides: Partial<AgentExecutionResult> = {}
 ): AgentPlugin {
   return {
     meta: {
@@ -127,6 +129,7 @@ function createMockAgent(
         interrupted: false,
         startedAt: new Date().toISOString(),
         endedAt: new Date().toISOString(),
+        ...overrides,
       }),
       interrupt: () => undefined,
       isRunning: () => false,
@@ -161,6 +164,85 @@ function createExecutionTracker(completeCalls: string[]): TrackerPlugin {
 }
 
 describe('ExecutionEngine', () => {
+  describe('iteration error reporting', () => {
+    const diagnostic = 'Agent exited with a provider diagnostic';
+
+    async function runIterationWithDiagnostic(
+      status: AgentExecutionResult['status'],
+      strategy: RalphConfig['errorHandling']['strategy'] = 'skip',
+    ) {
+      const cwd = await mkdtemp(join(tmpdir(), 'ralph-iteration-error-'));
+      try {
+        const config = createMockConfig();
+        config.cwd = cwd;
+        config.progressFile = join(cwd, 'progress.md');
+        config.outputDir = join(cwd, 'output');
+        config.errorHandling = { ...config.errorHandling, strategy, maxRetries: 1, retryDelayMs: 0 };
+        const engine = new ExecutionEngine(config);
+        const internals = engine as unknown as {
+          agent: AgentPlugin;
+          tracker: TrackerPlugin;
+          runIterationWithErrorHandling: (task: TrackerTask) => Promise<IterationResult>;
+        };
+        internals.agent = createMockAgent('', undefined, {
+          status,
+          interrupted: status === 'interrupted',
+          error: diagnostic,
+        });
+        internals.tracker = createExecutionTracker([]);
+        const events: EngineEvent[] = [];
+        engine.on((event) => events.push(event));
+        const result = await internals.runIterationWithErrorHandling(createMockTask());
+        return { result, events };
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
+      }
+    }
+
+    test.each(['failed', 'timeout'] as const)(
+      'reports the agent diagnostic for a %s execution',
+      async (agentStatus) => {
+        const { result, events } = await runIterationWithDiagnostic(agentStatus);
+
+        expect(result).toMatchObject({ status: 'failed', error: diagnostic });
+        expect(events).toContainEqual(expect.objectContaining({
+          type: 'iteration:failed',
+          action: 'skip',
+          error: diagnostic,
+        }));
+        expect(events).toContainEqual(expect.objectContaining({
+          type: 'iteration:skipped',
+          reason: diagnostic,
+        }));
+      },
+    );
+
+    test('uses the diagnostic for the retry and the eventual skip', async () => {
+      const { events } = await runIterationWithDiagnostic('failed', 'retry');
+
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'iteration:failed',
+        action: 'retry',
+        error: diagnostic,
+      }));
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'iteration:retrying',
+        previousError: diagnostic,
+      }));
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'iteration:skipped',
+        reason: `Max retries (1) exceeded: ${diagnostic}`,
+      }));
+    });
+
+    test('keeps an interrupted iteration out of failure handling', async () => {
+      const { result, events } = await runIterationWithDiagnostic('interrupted');
+
+      expect(result).toMatchObject({ status: 'interrupted', error: diagnostic });
+      expect(events.some((event) => event.type === 'iteration:failed')).toBe(false);
+    });
+  });
+
   describe('completion detection', () => {
     test.each([
       { kind: 'empty', options: {}, completed: false },

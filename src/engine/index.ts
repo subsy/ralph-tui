@@ -1542,6 +1542,7 @@ export class ExecutionEngine {
         taskCompleted,
         promiseComplete,
         durationMs,
+        error: agentResult.error,
         usage: iterationUsageAccumulator.hasData()
           ? iterationUsageAccumulator.getSummary()
           : summarizeTokenUsageFromOutput(agentResult.stdout),
