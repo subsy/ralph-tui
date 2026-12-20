@@ -14,12 +14,14 @@
  * imported directly from production.
  */
 
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import * as processUtils from '../../src/utils/process.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   renderCommitMessage,
+  performAutoCommit as productionAutoCommit,
   DEFAULT_COMMIT_MESSAGE_TEMPLATE,
   DEFAULT_TASK_TYPE,
 } from '../../src/engine/auto-commit.js';
@@ -173,6 +175,29 @@ describe('hasUncommittedChanges', () => {
 });
 
 describe('performAutoCommit', () => {
+  test('restricts every host Git command only for sandboxed tasks', async () => {
+    const git = spyOn(processUtils, 'runProcess').mockResolvedValue({
+      success: true, exitCode: 0, signal: null, stdout: 'changes', stderr: '',
+    });
+    try {
+      await productionAutoCommit(tempDir, 'task', { enabled: true });
+      const options = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+      expect(git.mock.calls.map(([, args]) => args)).toEqual([
+        [...options, 'status', '--porcelain'],
+        [...options, 'add', '-A'],
+        [...options, 'commit', '-m', 'task'],
+        [...options, 'rev-parse', '--short', 'HEAD'],
+      ]);
+      git.mockClear();
+      await productionAutoCommit(tempDir, 'task', { enabled: true, mode: 'off' });
+      expect(git.mock.calls.map(([, args]) => args[0])).toEqual([
+        'status', 'add', 'commit', 'rev-parse',
+      ]);
+    } finally {
+      git.mockRestore();
+    }
+  });
+
   test('creates commit with supplied subject line', async () => {
     await writeFile(join(tempDir, 'task-output.txt'), 'done');
 

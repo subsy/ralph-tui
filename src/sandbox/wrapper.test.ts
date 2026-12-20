@@ -25,6 +25,29 @@ function createRequirements(
 }
 
 describe('SandboxWrapper', () => {
+  test('protects Git metadata after writable grants on both backends', () => {
+    const cwd = fs.mkdtempSync(os.tmpdir() + '/ralph-sandbox-');
+    const metadata = cwd + '/.git';
+    try {
+      fs.mkdirSync(metadata);
+      const authFile = cwd + '/auth.json';
+      fs.writeFileSync(authFile, '{}');
+      const wrapper = new SandboxWrapper(
+        { enabled: true, allowPaths: [metadata] },
+        createRequirements({ authPaths: [authFile] })
+      );
+      const { args } = wrapper.wrapWithBwrap('test', [], { cwd });
+      expect(args).toContain(authFile);
+      const end = args.indexOf('--chdir');
+      expect(args.slice(end - 3, end)).toEqual(['--ro-bind', metadata, metadata]);
+
+      const profile = wrapper.wrapWithSandboxExec('test', [], { cwd }).args[1];
+      expect(profile.endsWith('(deny file-write* (regex #"/[.]git(/|$)"))')).toBe(true);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   describe('wrapCommand', () => {
     test('returns command unchanged when enabled is false', () => {
       const config: SandboxConfig = { enabled: false, mode: 'bwrap' };
