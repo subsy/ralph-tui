@@ -3,7 +3,7 @@
  * Builds sandbox arguments based on config and agent requirements.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import type { SandboxConfig } from './types.js';
@@ -125,6 +125,22 @@ export class SandboxWrapper {
       }
     }
 
+    // Overlay Git metadata last, including the pointer file in linked worktrees.
+    // Never follow a project-provided symlink into an unrelated host directory.
+    for (const root of readWritePaths) {
+      if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+        continue;
+      }
+      const metadata = resolve(root, '.git');
+      const entry = lstatSync(metadata, { throwIfNoEntry: false });
+      if (entry?.isSymbolicLink()) {
+        throw new Error(`Cannot sandbox symbolic Git metadata: ${metadata}`);
+      }
+      if (entry) {
+        bwrapArgs.push('--ro-bind', metadata, metadata);
+      }
+    }
+
     bwrapArgs.push('--chdir', workDir, '--', command, ...args);
 
     return { command: 'bwrap', args: bwrapArgs };
@@ -222,6 +238,9 @@ export class SandboxWrapper {
         lines.push(`(allow file-read* (subpath "${escapeSeatbeltPath(path)}"))`);
       }
     }
+
+    // Also cover Git metadata under writable temporary and allowed directories.
+    lines.push('(deny file-write* (regex #"/[.]git(/|$)"))');
 
     return lines.join('\n');
   }

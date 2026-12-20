@@ -2724,7 +2724,7 @@ export class ExecutionEngine {
           `[auto-commit] commitMessageTemplate fell back to the default for task ${task.id}: ${rendered.fallbackReason}`
         );
       }
-      const result = await performAutoCommit(this.config.cwd, rendered.message);
+      const result = await performAutoCommit(this.config.cwd, rendered.message, this.config.sandbox);
       if (result.committed) {
         this.emit({
           type: 'task:auto-committed',
