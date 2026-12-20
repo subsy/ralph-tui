@@ -1,6 +1,6 @@
 {
   "name": "ralph-tui",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "Ralph TUI - AI Agent Loop Orchestrator",
   "type": "module",
   "main": "./dist/index.js",
