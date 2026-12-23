@@ -1753,6 +1753,8 @@ interface RunAppWrapperProps {
   storedConfig?: StoredConfig;
   /** Working directory for saving settings */
   cwd?: string;
+  /** Directory the engine saves iteration logs to */
+  outputDir?: string;
   /** Tracker type for epic loader mode */
   trackerType?: string;
   /** Agent plugin name (from resolved config, includes CLI override) */
@@ -1856,6 +1858,7 @@ function RunAppWrapper({
   onStart,
   storedConfig: initialStoredConfig,
   cwd = process.cwd(),
+  outputDir,
   trackerType,
   agentPlugin,
   agentCommand,
@@ -2062,6 +2065,7 @@ function RunAppWrapper({
     <RunApp
       engine={engine}
       cwd={cwd}
+      outputDir={outputDir}
       onQuit={onQuit}
       showInterruptDialog={showInterruptDialog}
       onInterruptConfirm={async () => {
@@ -2419,6 +2423,7 @@ async function runWithTui(
       onStart={handleStart}
       storedConfig={storedConfig}
       cwd={config.cwd}
+      outputDir={config.outputDir}
       trackerType={config.tracker.plugin}
       agentPlugin={config.agent.plugin}
       agentCommand={config.agent.command}

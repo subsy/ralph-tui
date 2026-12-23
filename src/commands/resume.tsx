@@ -360,7 +360,8 @@ async function runWithTui(
   initialTasks: TrackerTask[],
   trackerType?: string,
   currentModel?: string,
-  executionScopes: ExecutionScope[] = []
+  executionScopes: ExecutionScope[] = [],
+  outputDir?: string
 ): Promise<PersistedSessionState> {
   let currentState = initialState;
 
@@ -447,6 +448,7 @@ async function runWithTui(
     <RunApp
       engine={engine}
       cwd={cwd}
+      outputDir={outputDir}
       initialTasks={initialTasks}
       onQuit={async () => {
         // Save interrupted state
@@ -742,7 +744,8 @@ export async function executeResumeCommand(args: string[]): Promise<void> {
         tasks,
         config.tracker.plugin,
         config.model,
-        executionScopes
+        executionScopes,
+        config.outputDir
       );
     } else {
       finalState = await runHeadless(engine, cwd, resumedState, config);

@@ -101,6 +101,8 @@ export interface RunAppProps {
   engine?: ExecutionEngine;
   /** Current working directory for loading historical logs */
   cwd: string;
+  /** Directory the engine saves iteration logs to (from resolved config, includes CLI override) */
+  outputDir?: string;
   /** Callback when quit is requested */
   onQuit?: () => Promise<void>;
   /** Callback when Enter is pressed on an iteration to drill into details */
@@ -539,6 +541,7 @@ function addTaskToScopeCount(count: ScopeFilterCount, task: TaskItem): ScopeFilt
 export function RunApp({
   engine,
   cwd,
+  outputDir,
   onQuit,
   onIterationDrillDown,
   showInterruptDialog = false,
@@ -763,6 +766,8 @@ export function RunApp({
   const [iterationDetailHistoricContext, setIterationDetailHistoricContext] = useState<
     HistoricExecutionContext | undefined
   >(undefined);
+  // Path of the persisted log shown in the iteration detail view
+  const [iterationDetailLogPath, setIterationDetailLogPath] = useState<string | undefined>(undefined);
   // Subagent tree panel visibility state (toggled with 'T' key)
   // Tracks subagents even when panel is hidden (subagentTree state continues updating)
   const [subagentPanelVisible, setSubagentPanelVisible] = useState(initialSubagentPanelVisible);
@@ -2494,6 +2499,16 @@ export function RunApp({
 
         case 'enter':
         case 'return': {
+          // In iteration history, Enter drills into the selected iteration's details
+          // (does NOT start execution - use 's' for that)
+          // Note: Task details are shown inline in RightPanel, no separate drill-down needed
+          const selectedIterationResult = iterations[iterationSelectedIndex];
+          if (viewMode === 'iterations' && selectedIterationResult) {
+            setDetailIteration(selectedIterationResult);
+            setViewMode('iteration-detail');
+            onIterationDrillDown?.(selectedIterationResult);
+            break;
+          }
           // In parallel overview, Enter drills into worker detail
           if (viewMode === 'parallel-overview' && parallelWorkers.length > 0) {
             setViewMode('parallel-detail');
@@ -2792,20 +2807,6 @@ export function RunApp({
               }
               return nextLevel;
             });
-          }
-          break;
-
-        case 'return':
-        case 'enter':
-          // Enter drills into iteration details (does NOT start execution - use 's' for that)
-          // Note: Task details are shown inline in RightPanel, no separate drill-down needed
-          if (viewMode === 'iterations') {
-            // Drill into selected iteration details
-            if (iterations[iterationSelectedIndex]) {
-              setDetailIteration(iterations[iterationSelectedIndex]);
-              setViewMode('iteration-detail');
-              onIterationDrillDown?.(iterations[iterationSelectedIndex]);
-            }
           }
           break;
 
@@ -3530,22 +3531,27 @@ export function RunApp({
       setIterationDetailSubagentStats(undefined);
       setIterationDetailSubagentLoading(false);
       setIterationDetailHistoricContext(undefined);
+      setIterationDetailLogPath(undefined);
       return;
     }
 
-    // Check if we already have the stats cached
-    const cachedStats = subagentStatsCache.get(detailIteration.iteration);
-    if (cachedStats) {
-      setIterationDetailSubagentStats(cachedStats);
-    }
+    let cancelled = false;
 
     // Load the full trace data from the log file
     setIterationDetailSubagentLoading(true);
 
     // Find the log file for this iteration
-    getIterationLogsByTask(cwd, detailIteration.task.id).then(async (logs) => {
-      // Find the log matching this iteration number
-      const log = logs.find((l) => l.metadata.iteration === detailIteration.iteration);
+    getIterationLogsByTask(cwd, detailIteration.task.id, outputDir).then((logs) => {
+      if (cancelled) return;
+
+      // Iteration numbers repeat across sessions, so also match the task and start time
+      const log = logs.find(
+        ({ metadata }) =>
+          metadata.iteration === detailIteration.iteration &&
+          metadata.taskId === detailIteration.task.id &&
+          metadata.startedAt === detailIteration.startedAt
+      );
+      setIterationDetailLogPath(log?.filePath);
       if (log) {
         // Extract historic execution context from metadata
         const historicContext: HistoricExecutionContext = {
@@ -3578,12 +3584,20 @@ export function RunApp({
       }
       setIterationDetailSubagentLoading(false);
     }).catch(() => {
+      if (cancelled) return;
+
       setIterationDetailSubagentLoading(false);
       setIterationDetailSubagentTree(undefined);
       setIterationDetailSubagentStats(undefined);
       setIterationDetailHistoricContext(undefined);
+      setIterationDetailLogPath(undefined);
     });
-  }, [viewMode, detailIteration, cwd, subagentStatsCache]);
+
+    // Ignore this load if the user leaves or opens another iteration before it finishes
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode, detailIteration, cwd, outputDir]);
 
   // Also load subagent stats for all iterations when viewing history (lazy background loading)
   useEffect(() => {
@@ -3600,6 +3614,8 @@ export function RunApp({
             const log = logs.find((l) => l.metadata.iteration === iter.iteration);
             if (log?.subagentTrace?.stats) {
               setSubagentStatsCache((prev) => {
+                // Keep stats the detail view stored while this read was pending
+                if (prev.has(iter.iteration)) return prev;
                 const next = new Map(prev);
                 next.set(iter.iteration, log.subagentTrace!.stats);
                 return next;
@@ -3731,6 +3747,7 @@ export function RunApp({
           <IterationDetailView
             iteration={detailIteration}
             totalIterations={totalIterations}
+            outputFilePath={iterationDetailLogPath}
             onBack={() => {
               setViewMode('iterations');
               setDetailIteration(null);
