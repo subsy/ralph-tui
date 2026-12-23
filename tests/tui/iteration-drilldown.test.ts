@@ -52,6 +52,29 @@ function createResult(
   };
 }
 
+/** Build a persisted trace with the given number of subagents. */
+function createTrace(totalSubagents: number): SubagentTrace {
+  return {
+    events: [
+      {
+        id: 'sub-1',
+        type: 'spawn',
+        timestamp: '2026-01-02T00:01:00.000Z',
+        agentType: 'Explore',
+        description: 'Map the parser',
+      },
+    ],
+    hierarchy: [],
+    stats: {
+      totalSubagents,
+      byType: { Explore: totalSubagents },
+      totalDurationMs: 0,
+      failureCount: 0,
+      maxDepth: 1,
+    },
+  };
+}
+
 /** Create a project directory that is removed after the test. */
 function createProjectDir(): string {
   const cwd = mkdtempSync(join(tmpdir(), 'ralph-iteration-drilldown-'));
@@ -249,6 +272,68 @@ describe('RunApp iteration drilldown', () => {
 
     expect(terminal.captureCharFrame()).toContain('Iteration Details [Esc to go back]');
     expect(terminal.captureCharFrame()).not.toContain('earlier-model');
+  });
+
+  test('shows the path of the saved log, or none when the iteration has no log', async () => {
+    const cwd = createProjectDir();
+    const logPath = await logs.saveIterationLog(cwd, createResult(1), '', '', {
+      sessionId: 'session-1',
+    });
+    const { terminal, press, settle } = await renderHistory(2, { cwd });
+
+    await press('RETURN');
+    await settle();
+
+    expect(terminal.captureCharFrame()).toContain(logPath);
+
+    await press('ESCAPE');
+    await press('ARROW_DOWN');
+    await press('RETURN');
+    await settle();
+
+    expect(terminal.captureCharFrame()).toContain('Iteration Details [Esc to go back]');
+    expect(terminal.captureCharFrame()).not.toContain('Persisted Output');
+  });
+
+  test('loads details from a custom output directory', async () => {
+    const cwd = createProjectDir();
+    const outputDir = 'custom-logs';
+    const logPath = await logs.saveIterationLog(cwd, createResult(1), '', '', {
+      config: { model: 'custom-dir-model', outputDir },
+    });
+    const { terminal, press, settle } = await renderHistory(1, { cwd, outputDir });
+
+    await press('RETURN');
+    await settle();
+
+    expect(terminal.captureCharFrame()).toContain('custom-dir-model');
+    expect(terminal.captureCharFrame()).toContain(logPath);
+  });
+
+  test('a pending history read does not replace stats loaded by the detail view', async () => {
+    const cwd = createProjectDir();
+    await logs.saveIterationLog(cwd, createResult(1, '2026-01-01T00:01:00.000Z'), '', '', {
+      sessionId: 'earlier',
+      subagentTrace: createTrace(7),
+    });
+    await logs.saveIterationLog(cwd, createResult(1), '', '', {
+      sessionId: 'current',
+      subagentTrace: createTrace(2),
+    });
+    const savedLogs = await logs.getIterationLogsByTask(cwd, createResult(1).task.id);
+    const historyRead = Promise.withResolvers<IterationLog[]>();
+    const readLogs = spyOnLogReads().mockReturnValue(historyRead.promise);
+    const { terminal, press, settle } = await renderHistory(1, { cwd });
+
+    readLogs.mockResolvedValue(savedLogs);
+    await press('RETURN');
+    await settle();
+    historyRead.resolve(savedLogs);
+    await settle();
+    await press('ESCAPE');
+
+    // The narrow history row wraps between the subagent count and its label
+    expect(terminal.captureCharFrame()).toMatch(/task-001 +2 /);
   });
 
   test.each(['resolves', 'rejects'])(

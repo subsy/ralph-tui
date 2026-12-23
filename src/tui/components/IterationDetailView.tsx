@@ -49,8 +49,8 @@ export interface IterationDetailViewProps {
   iteration: IterationResult;
   /** Total iterations for context (e.g., "Iteration 3 of 10") */
   totalIterations: number;
-  /** Output directory for the link to persisted file */
-  outputDir?: string;
+  /** Path of the persisted log file (loaded lazily, hidden when there is none) */
+  outputFilePath?: string;
   /** Current working directory */
   cwd?: string;
   /** Callback when Esc is pressed to return to list view */
@@ -365,19 +365,6 @@ function renderOutputWithHighlighting(output: string): ReactNode[] {
 }
 
 /**
- * Generate the output file path for an iteration
- */
-function getOutputFilePath(
-  iteration: number,
-  taskId: string,
-  outputDir: string
-): string {
-  const filename = `iteration-${String(iteration).padStart(3, '0')}-${taskId}.md`;
-  // Show relative path for cleaner display
-  return `${outputDir}/${filename}`;
-}
-
-/**
  * Get status icon for subagent based on its completion state.
  */
 function getSubagentStatusIcon(status: EngineSubagentStatus): string {
@@ -597,7 +584,7 @@ function SubagentTreeSection({
 export function IterationDetailView({
   iteration,
   totalIterations,
-  outputDir = '.ralph-output',
+  outputFilePath,
   cwd: _cwd = '.',
   onBack: _onBack,
   subagentTree,
@@ -614,13 +601,6 @@ export function IterationDetailView({
 
   // Get agent output
   const agentOutput = iteration.agentResult?.stdout ?? '';
-
-  // Generate output file path
-  const outputFilePath = getOutputFilePath(
-    iteration.iteration,
-    iteration.task.id,
-    outputDir
-  );
 
   return (
     <box
@@ -878,19 +858,21 @@ export function IterationDetailView({
         )}
 
         {/* Output file link */}
-        <box style={{ marginBottom: 2 }}>
-          <SectionHeader title="Persisted Output" />
-          <box
-            style={{
-              padding: 1,
-              backgroundColor: colors.bg.tertiary,
-              border: true,
-              borderColor: colors.border.muted,
-            }}
-          >
-            <text fg={colors.accent.tertiary}>{outputFilePath}</text>
+        {outputFilePath && (
+          <box style={{ marginBottom: 2 }}>
+            <SectionHeader title="Persisted Output" />
+            <box
+              style={{
+                padding: 1,
+                backgroundColor: colors.bg.tertiary,
+                border: true,
+                borderColor: colors.border.muted,
+              }}
+            >
+              <text fg={colors.accent.tertiary}>{outputFilePath}</text>
+            </box>
           </box>
-        </box>
+        )}
 
         {/* Agent output section */}
         {agentOutput && (
