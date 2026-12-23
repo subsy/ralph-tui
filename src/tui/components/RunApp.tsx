@@ -3529,19 +3529,22 @@ export function RunApp({
       return;
     }
 
-    // Check if we already have the stats cached
-    const cachedStats = subagentStatsCache.get(detailIteration.iteration);
-    if (cachedStats) {
-      setIterationDetailSubagentStats(cachedStats);
-    }
+    let cancelled = false;
 
     // Load the full trace data from the log file
     setIterationDetailSubagentLoading(true);
 
     // Find the log file for this iteration
-    getIterationLogsByTask(cwd, detailIteration.task.id).then(async (logs) => {
-      // Find the log matching this iteration number
-      const log = logs.find((l) => l.metadata.iteration === detailIteration.iteration);
+    getIterationLogsByTask(cwd, detailIteration.task.id).then((logs) => {
+      if (cancelled) return;
+
+      // Iteration numbers repeat across sessions, so also match the task and start time
+      const log = logs.find(
+        ({ metadata }) =>
+          metadata.iteration === detailIteration.iteration &&
+          metadata.taskId === detailIteration.task.id &&
+          metadata.startedAt === detailIteration.startedAt
+      );
       if (log) {
         // Extract historic execution context from metadata
         const historicContext: HistoricExecutionContext = {
@@ -3574,12 +3577,19 @@ export function RunApp({
       }
       setIterationDetailSubagentLoading(false);
     }).catch(() => {
+      if (cancelled) return;
+
       setIterationDetailSubagentLoading(false);
       setIterationDetailSubagentTree(undefined);
       setIterationDetailSubagentStats(undefined);
       setIterationDetailHistoricContext(undefined);
     });
-  }, [viewMode, detailIteration, cwd, subagentStatsCache]);
+
+    // Ignore this load if the user leaves or opens another iteration before it finishes
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode, detailIteration, cwd]);
 
   // Also load subagent stats for all iterations when viewing history (lazy background loading)
   useEffect(() => {
