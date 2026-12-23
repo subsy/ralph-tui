@@ -2494,6 +2494,16 @@ export function RunApp({
 
         case 'enter':
         case 'return': {
+          // In iteration history, Enter drills into the selected iteration's details
+          // (does NOT start execution - use 's' for that)
+          // Note: Task details are shown inline in RightPanel, no separate drill-down needed
+          const selectedIterationResult = iterations[iterationSelectedIndex];
+          if (viewMode === 'iterations' && selectedIterationResult) {
+            setDetailIteration(selectedIterationResult);
+            setViewMode('iteration-detail');
+            onIterationDrillDown?.(selectedIterationResult);
+            break;
+          }
           // In parallel overview, Enter drills into worker detail
           if (viewMode === 'parallel-overview' && parallelWorkers.length > 0) {
             setViewMode('parallel-detail');
@@ -2792,20 +2802,6 @@ export function RunApp({
               }
               return nextLevel;
             });
-          }
-          break;
-
-        case 'return':
-        case 'enter':
-          // Enter drills into iteration details (does NOT start execution - use 's' for that)
-          // Note: Task details are shown inline in RightPanel, no separate drill-down needed
-          if (viewMode === 'iterations') {
-            // Drill into selected iteration details
-            if (iterations[iterationSelectedIndex]) {
-              setDetailIteration(iterations[iterationSelectedIndex]);
-              setViewMode('iteration-detail');
-              onIterationDrillDown?.(iterations[iterationSelectedIndex]);
-            }
           }
           break;
 
