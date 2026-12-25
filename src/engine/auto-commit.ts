@@ -4,6 +4,7 @@
  * plus Handlebars-based rendering of configurable commit subject templates.
  */
 
+import { resolve } from 'node:path';
 import Handlebars from 'handlebars';
 import type { SandboxConfig } from '../sandbox/types.js';
 import { runProcess } from '../utils/process.js';
@@ -141,8 +142,11 @@ function runGit(cwd: string, args: string[], sandbox?: SandboxConfig) {
  * Returns an empty array when cwd is not inside a Git repository.
  */
 export async function resolveGitDirs(cwd: string, sandbox?: SandboxConfig): Promise<string[]> {
-  const result = await runGit(cwd, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], sandbox);
-  return result.success ? result.stdout.split('\n').filter(Boolean) : [];
+  const result = await runGit(cwd, ['rev-parse', '--absolute-git-dir', '--git-common-dir'], sandbox);
+  const dirs = result.stdout.split('\n').filter(Boolean);
+  // Git versions without these options echo them back instead of paths.
+  const valid = result.success && dirs.length === 2 && dirs.every((dir) => !dir.startsWith('-'));
+  return valid ? dirs.map((dir) => resolve(cwd, dir)) : [];
 }
 
 /**
