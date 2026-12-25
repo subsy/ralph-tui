@@ -4,7 +4,9 @@
  * plus Handlebars-based rendering of configurable commit subject templates.
  */
 
+import { resolve } from 'node:path';
 import Handlebars from 'handlebars';
+import type { SandboxConfig } from '../sandbox/types.js';
 import { runProcess } from '../utils/process.js';
 
 /**
@@ -115,12 +117,36 @@ export function renderCommitMessage(
  * Check if there are uncommitted changes in the working directory.
  * Throws if git status cannot be determined (not a git repo, git not installed, etc.).
  */
-export async function hasUncommittedChanges(cwd: string): Promise<boolean> {
-  const result = await runProcess('git', ['status', '--porcelain'], { cwd });
+export async function hasUncommittedChanges(cwd: string, sandbox?: SandboxConfig): Promise<boolean> {
+  const result = await runGit(cwd, ['status', '--porcelain'], sandbox);
   if (!result.success) {
     throw new Error(`git status failed: ${result.stderr.trim() || 'unknown error (exit code ' + result.exitCode + ')'}`);
   }
   return result.stdout.trim().length > 0;
+}
+
+function isSandboxed(sandbox?: SandboxConfig): boolean {
+  return Boolean(sandbox?.enabled && sandbox.mode !== 'off');
+}
+
+// Apply overrides to every host Git invocation, including index refreshes.
+function runGit(cwd: string, args: string[], sandbox?: SandboxConfig) {
+  const overrides = isSandboxed(sandbox)
+    ? ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
+    : [];
+  return runProcess('git', [...overrides, ...args], { cwd });
+}
+
+/**
+ * Resolve the Git directory and common directory that host Git uses for cwd.
+ * Returns an empty array when cwd is not inside a Git repository.
+ */
+export async function resolveGitDirs(cwd: string, sandbox?: SandboxConfig): Promise<string[]> {
+  const result = await runGit(cwd, ['rev-parse', '--absolute-git-dir', '--git-common-dir'], sandbox);
+  const dirs = result.stdout.split('\n').filter(Boolean);
+  // Git versions without these options echo them back instead of paths.
+  const valid = result.success && dirs.length === 2 && dirs.every((dir) => !dir.startsWith('-'));
+  return valid ? dirs.map((dir) => resolve(cwd, dir)) : [];
 }
 
 /**
@@ -129,12 +155,25 @@ export async function hasUncommittedChanges(cwd: string): Promise<boolean> {
  */
 export async function performAutoCommit(
   cwd: string,
-  commitMessage: string
+  commitMessage: string,
+  sandbox?: SandboxConfig,
+  gitDir?: string
 ): Promise<AutoCommitResult> {
+  // A sandboxed agent may create a new repository with its own config here.
+  if (isSandboxed(sandbox)) {
+    const [current] = await resolveGitDirs(cwd, sandbox);
+    if (!gitDir || current !== gitDir) {
+      return {
+        committed: false,
+        error: 'Git directory changed during the sandboxed task; skipping auto-commit',
+      };
+    }
+  }
+
   // Check for uncommitted changes first
   let hasChanges: boolean;
   try {
-    hasChanges = await hasUncommittedChanges(cwd);
+    hasChanges = await hasUncommittedChanges(cwd, sandbox);
   } catch (err) {
     return {
       committed: false,
@@ -149,7 +188,7 @@ export async function performAutoCommit(
   }
 
   // Stage all changes
-  const addResult = await runProcess('git', ['add', '-A'], { cwd });
+  const addResult = await runGit(cwd, ['add', '-A'], sandbox);
   if (!addResult.success) {
     return {
       committed: false,
@@ -158,11 +197,7 @@ export async function performAutoCommit(
   }
 
   // Create commit with supplied message
-  const commitResult = await runProcess(
-    'git',
-    ['commit', '-m', commitMessage],
-    { cwd }
-  );
+  const commitResult = await runGit(cwd, ['commit', '-m', commitMessage], sandbox);
   if (!commitResult.success) {
     return {
       committed: false,
@@ -171,11 +206,7 @@ export async function performAutoCommit(
   }
 
   // Get the short SHA of the new commit
-  const shaResult = await runProcess(
-    'git',
-    ['rev-parse', '--short', 'HEAD'],
-    { cwd }
-  );
+  const shaResult = await runGit(cwd, ['rev-parse', '--short', 'HEAD'], sandbox);
   const commitSha = shaResult.success ? shaResult.stdout.trim() : undefined;
 
   return {

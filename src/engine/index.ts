@@ -57,7 +57,7 @@ import {
 } from '../plugins/agents/usage.js';
 import { updateSessionIteration, updateSessionStatus, updateSessionMaxIterations } from '../session/index.js';
 import { saveIterationLog, buildSubagentTrace, getRecentProgressSummary, getCodebasePatternsForPrompt } from '../logs/index.js';
-import { performAutoCommit, renderCommitMessage } from './auto-commit.js';
+import { performAutoCommit, renderCommitMessage, resolveGitDirs } from './auto-commit.js';
 import type { AgentSwitchEntry } from '../logs/index.js';
 import { renderPrompt } from '../templates/index.js';
 import { appendWithCharLimit as appendWithSharedCharLimit } from '../utils/buffer-limits.js';
@@ -260,6 +260,7 @@ export interface EngineInitializeOptions {
 export class ExecutionEngine {
   private config: RalphConfig;
   private agent: AgentPlugin | null = null;
+  private gitDir?: string;
   private tracker: TrackerPlugin | null = null;
   private listeners: EngineEventListener[] = [];
   private state: EngineState;
@@ -346,6 +347,17 @@ export class ExecutionEngine {
    *   the forced task, skipping tracker initialization and sync.
    */
   async initialize(workerMode?: WorkerModeOptions, options?: EngineInitializeOptions): Promise<void> {
+    // Pin and protect Git metadata before any sandboxed agent can change it.
+    const sandbox = this.config.sandbox;
+    if (sandbox?.enabled && sandbox.mode !== 'off') {
+      const gitDirs = await resolveGitDirs(this.config.cwd, sandbox);
+      this.gitDir = gitDirs[0];
+      this.config.sandbox = {
+        ...sandbox,
+        protectedPaths: [...(sandbox.protectedPaths ?? []), ...gitDirs],
+      };
+    }
+
     // Get agent instance
     const agentRegistry = getAgentRegistry();
     this.agent = await agentRegistry.getInstance(this.config.agent);
@@ -2724,7 +2736,12 @@ export class ExecutionEngine {
           `[auto-commit] commitMessageTemplate fell back to the default for task ${task.id}: ${rendered.fallbackReason}`
         );
       }
-      const result = await performAutoCommit(this.config.cwd, rendered.message);
+      const result = await performAutoCommit(
+        this.config.cwd,
+        rendered.message,
+        this.config.sandbox,
+        this.gitDir
+      );
       if (result.committed) {
         this.emit({
           type: 'task:auto-committed',

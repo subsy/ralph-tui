@@ -25,6 +25,35 @@ function createRequirements(
 }
 
 describe('SandboxWrapper', () => {
+  test('protects Git metadata after writable grants on both backends', () => {
+    const cwd = fs.mkdtempSync(os.tmpdir() + '/ralph-sandbox-');
+    const metadata = cwd + '/.git';
+    try {
+      fs.mkdirSync(metadata);
+      const authFile = cwd + '/auth.json';
+      fs.writeFileSync(authFile, '{}');
+      const common = cwd + '/common';
+      fs.mkdirSync(common);
+      const wrapper = new SandboxWrapper(
+        { enabled: true, allowPaths: [metadata], protectedPaths: [common] },
+        createRequirements({ authPaths: [authFile] })
+      );
+      const { args } = wrapper.wrapWithBwrap('test', [], { cwd });
+      expect(args).toContain(authFile);
+      const end = args.indexOf('--chdir');
+      expect(args.slice(end - 6, end)).toEqual([
+        '--ro-bind', metadata, metadata, '--ro-bind', common, common,
+      ]);
+
+      const profile = wrapper.wrapWithSandboxExec('test', [], { cwd }).args[1];
+      expect(profile).toContain(`(deny file-write* (subpath "${metadata}"))`);
+      expect(profile).toContain(`(deny file-write* (subpath "${common}"))`);
+      expect(profile).not.toContain('regex');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   describe('wrapCommand', () => {
     test('returns command unchanged when enabled is false', () => {
       const config: SandboxConfig = { enabled: false, mode: 'bwrap' };
@@ -472,7 +501,7 @@ describe('SandboxWrapper', () => {
       const profile = result.args[1];
 
       // Count occurrences of /same/path - should only appear once
-      const matches = profile.match(/\/same\/path/g);
+      const matches = profile.match(/subpath "\/same\/path"/g);
       expect(matches?.length).toBe(1);
     });
   });

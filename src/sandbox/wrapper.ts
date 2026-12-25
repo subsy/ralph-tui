@@ -3,7 +3,7 @@
  * Builds sandbox arguments based on config and agent requirements.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import type { SandboxConfig } from './types.js';
@@ -125,6 +125,24 @@ export class SandboxWrapper {
       }
     }
 
+    // Overlay Git metadata last, including the pointer file in linked worktrees.
+    // Never follow a project-provided symlink into an unrelated host directory.
+    const metadataPaths = new Set([
+      ...[...readWritePaths]
+        .filter((root) => statSync(root, { throwIfNoEntry: false })?.isDirectory())
+        .map((root) => resolve(root, '.git')),
+      ...this.normalizePaths(this.config.protectedPaths ?? [], workDir),
+    ]);
+    for (const metadata of metadataPaths) {
+      const entry = lstatSync(metadata, { throwIfNoEntry: false });
+      if (entry?.isSymbolicLink()) {
+        throw new Error(`Cannot sandbox symbolic Git metadata: ${metadata}`);
+      }
+      if (entry) {
+        bwrapArgs.push('--ro-bind', metadata, metadata);
+      }
+    }
+
     bwrapArgs.push('--chdir', workDir, '--', command, ...args);
 
     return { command: 'bwrap', args: bwrapArgs };
@@ -221,6 +239,15 @@ export class SandboxWrapper {
       if (existsSync(path)) {
         lines.push(`(allow file-read* (subpath "${escapeSeatbeltPath(path)}"))`);
       }
+    }
+
+    // Deny Git metadata writes, including creation, at each writable root.
+    const metadataPaths = new Set([
+      ...[workDir, ...[...allowPaths, ...authPaths].filter(existsSync)].map((root) => resolve(root, '.git')),
+      ...this.normalizePaths(this.config.protectedPaths ?? [], workDir),
+    ]);
+    for (const metadata of metadataPaths) {
+      lines.push(`(deny file-write* (subpath "${escapeSeatbeltPath(metadata)}"))`);
     }
 
     return lines.join('\n');
