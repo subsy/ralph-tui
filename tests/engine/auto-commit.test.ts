@@ -179,15 +179,25 @@ describe('performAutoCommit', () => {
     const git = spyOn(processUtils, 'runProcess').mockResolvedValue({
       success: true, exitCode: 0, signal: null, stdout: 'changes', stderr: '',
     });
+    git.mockImplementation(async (_command, args) => ({
+      success: true, exitCode: 0, signal: null, stderr: '',
+      stdout: args?.includes('--git-dir') ? '/repo/.git\n/repo/.git\n' : 'changes',
+    }));
     try {
-      await productionAutoCommit(tempDir, 'task', { enabled: true });
+      await productionAutoCommit(tempDir, 'task', { enabled: true }, '/repo/.git');
       const options = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
       expect(git.mock.calls.map(([, args]) => args)).toEqual([
+        [...options, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'],
         [...options, 'status', '--porcelain'],
         [...options, 'add', '-A'],
         [...options, 'commit', '-m', 'task'],
         [...options, 'rev-parse', '--short', 'HEAD'],
       ]);
+      git.mockClear();
+      const replaced = await productionAutoCommit(tempDir, 'task', { enabled: true }, '/other/.git');
+      expect(replaced.committed).toBe(false);
+      expect(replaced.error).toContain('Git directory changed');
+      expect(git.mock.calls.length).toBe(1);
       git.mockClear();
       await productionAutoCommit(tempDir, 'task', { enabled: true, mode: 'off' });
       expect(git.mock.calls.map(([, args]) => args[0])).toEqual([

@@ -127,11 +127,13 @@ export class SandboxWrapper {
 
     // Overlay Git metadata last, including the pointer file in linked worktrees.
     // Never follow a project-provided symlink into an unrelated host directory.
-    for (const root of readWritePaths) {
-      if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
-        continue;
-      }
-      const metadata = resolve(root, '.git');
+    const metadataPaths = new Set([
+      ...[...readWritePaths]
+        .filter((root) => statSync(root, { throwIfNoEntry: false })?.isDirectory())
+        .map((root) => resolve(root, '.git')),
+      ...this.normalizePaths(this.config.protectedPaths ?? [], workDir),
+    ]);
+    for (const metadata of metadataPaths) {
       const entry = lstatSync(metadata, { throwIfNoEntry: false });
       if (entry?.isSymbolicLink()) {
         throw new Error(`Cannot sandbox symbolic Git metadata: ${metadata}`);
@@ -240,8 +242,12 @@ export class SandboxWrapper {
     }
 
     // Deny Git metadata writes, including creation, at each writable root.
-    for (const root of new Set([workDir, ...[...allowPaths, ...authPaths].filter(existsSync)])) {
-      lines.push(`(deny file-write* (subpath "${escapeSeatbeltPath(resolve(root, '.git'))}"))`);
+    const metadataPaths = new Set([
+      ...[workDir, ...[...allowPaths, ...authPaths].filter(existsSync)].map((root) => resolve(root, '.git')),
+      ...this.normalizePaths(this.config.protectedPaths ?? [], workDir),
+    ]);
+    for (const metadata of metadataPaths) {
+      lines.push(`(deny file-write* (subpath "${escapeSeatbeltPath(metadata)}"))`);
     }
 
     return lines.join('\n');

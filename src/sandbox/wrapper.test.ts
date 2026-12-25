@@ -32,17 +32,22 @@ describe('SandboxWrapper', () => {
       fs.mkdirSync(metadata);
       const authFile = cwd + '/auth.json';
       fs.writeFileSync(authFile, '{}');
+      const common = cwd + '/common';
+      fs.mkdirSync(common);
       const wrapper = new SandboxWrapper(
-        { enabled: true, allowPaths: [metadata] },
+        { enabled: true, allowPaths: [metadata], protectedPaths: [common] },
         createRequirements({ authPaths: [authFile] })
       );
       const { args } = wrapper.wrapWithBwrap('test', [], { cwd });
       expect(args).toContain(authFile);
       const end = args.indexOf('--chdir');
-      expect(args.slice(end - 3, end)).toEqual(['--ro-bind', metadata, metadata]);
+      expect(args.slice(end - 6, end)).toEqual([
+        '--ro-bind', metadata, metadata, '--ro-bind', common, common,
+      ]);
 
       const profile = wrapper.wrapWithSandboxExec('test', [], { cwd }).args[1];
       expect(profile).toContain(`(deny file-write* (subpath "${metadata}"))`);
+      expect(profile).toContain(`(deny file-write* (subpath "${common}"))`);
       expect(profile).not.toContain('regex');
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
