@@ -181,13 +181,13 @@ describe('performAutoCommit', () => {
     });
     git.mockImplementation(async (_command, args) => ({
       success: true, exitCode: 0, signal: null, stderr: '',
-      stdout: args?.includes('--git-dir') ? '/repo/.git\n/repo/.git\n' : 'changes',
+      stdout: args?.includes('--absolute-git-dir') ? '/repo/.git\n/repo/.git\n' : 'changes',
     }));
     try {
       await productionAutoCommit(tempDir, 'task', { enabled: true }, '/repo/.git');
       const options = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
       expect(git.mock.calls.map(([, args]) => args)).toEqual([
-        [...options, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'],
+        [...options, 'rev-parse', '--absolute-git-dir', '--git-common-dir'],
         [...options, 'status', '--porcelain'],
         [...options, 'add', '-A'],
         [...options, 'commit', '-m', 'task'],
@@ -197,6 +197,14 @@ describe('performAutoCommit', () => {
       const replaced = await productionAutoCommit(tempDir, 'task', { enabled: true }, '/other/.git');
       expect(replaced.committed).toBe(false);
       expect(replaced.error).toContain('Git directory changed');
+      expect(git.mock.calls.length).toBe(1);
+      git.mockClear();
+      git.mockResolvedValue({
+        success: true, exitCode: 0, signal: null, stderr: '',
+        stdout: '--absolute-git-dir\n.git\n',
+      });
+      const oldGit = await productionAutoCommit(tempDir, 'task', { enabled: true }, '--absolute-git-dir');
+      expect(oldGit.committed).toBe(false);
       expect(git.mock.calls.length).toBe(1);
       git.mockClear();
       await productionAutoCommit(tempDir, 'task', { enabled: true, mode: 'off' });
