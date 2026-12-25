@@ -108,6 +108,8 @@ export interface SandboxConfig {
   network?: boolean;
   allowPaths?: string[];
   readOnlyPaths?: string[];
+  /** Git metadata resolved at startup, kept read-only even inside writable paths */
+  protectedPaths?: string[];
 }
 
 export const DEFAULT_SANDBOX_CONFIG: Required<

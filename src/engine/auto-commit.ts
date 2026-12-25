@@ -124,12 +124,25 @@ export async function hasUncommittedChanges(cwd: string, sandbox?: SandboxConfig
   return result.stdout.trim().length > 0;
 }
 
+function isSandboxed(sandbox?: SandboxConfig): boolean {
+  return Boolean(sandbox?.enabled && sandbox.mode !== 'off');
+}
+
 // Apply overrides to every host Git invocation, including index refreshes.
 function runGit(cwd: string, args: string[], sandbox?: SandboxConfig) {
-  const overrides = sandbox?.enabled && sandbox.mode !== 'off'
+  const overrides = isSandboxed(sandbox)
     ? ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
     : [];
   return runProcess('git', [...overrides, ...args], { cwd });
+}
+
+/**
+ * Resolve the Git directory and common directory that host Git uses for cwd.
+ * Returns an empty array when cwd is not inside a Git repository.
+ */
+export async function resolveGitDirs(cwd: string, sandbox?: SandboxConfig): Promise<string[]> {
+  const result = await runGit(cwd, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], sandbox);
+  return result.success ? result.stdout.split('\n').filter(Boolean) : [];
 }
 
 /**
@@ -139,8 +152,20 @@ function runGit(cwd: string, args: string[], sandbox?: SandboxConfig) {
 export async function performAutoCommit(
   cwd: string,
   commitMessage: string,
-  sandbox?: SandboxConfig
+  sandbox?: SandboxConfig,
+  gitDir?: string
 ): Promise<AutoCommitResult> {
+  // A sandboxed agent may create a new repository with its own config here.
+  if (isSandboxed(sandbox)) {
+    const [current] = await resolveGitDirs(cwd, sandbox);
+    if (!gitDir || current !== gitDir) {
+      return {
+        committed: false,
+        error: 'Git directory changed during the sandboxed task; skipping auto-commit',
+      };
+    }
+  }
+
   // Check for uncommitted changes first
   let hasChanges: boolean;
   try {
