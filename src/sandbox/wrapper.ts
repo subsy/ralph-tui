@@ -239,8 +239,10 @@ export class SandboxWrapper {
       }
     }
 
-    // Also cover Git metadata under writable temporary and allowed directories.
-    lines.push('(deny file-write* (regex #"/[.]git(/|$)"))');
+    // Deny Git metadata writes, including creation, at each writable root.
+    for (const root of new Set([workDir, ...[...allowPaths, ...authPaths].filter(existsSync)])) {
+      lines.push(`(deny file-write* (subpath "${escapeSeatbeltPath(resolve(root, '.git'))}"))`);
+    }
 
     return lines.join('\n');
   }

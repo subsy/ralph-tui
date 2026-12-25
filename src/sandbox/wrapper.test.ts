@@ -42,7 +42,8 @@ describe('SandboxWrapper', () => {
       expect(args.slice(end - 3, end)).toEqual(['--ro-bind', metadata, metadata]);
 
       const profile = wrapper.wrapWithSandboxExec('test', [], { cwd }).args[1];
-      expect(profile.endsWith('(deny file-write* (regex #"/[.]git(/|$)"))')).toBe(true);
+      expect(profile).toContain(`(deny file-write* (subpath "${metadata}"))`);
+      expect(profile).not.toContain('regex');
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
@@ -495,7 +496,7 @@ describe('SandboxWrapper', () => {
       const profile = result.args[1];
 
       // Count occurrences of /same/path - should only appear once
-      const matches = profile.match(/\/same\/path/g);
+      const matches = profile.match(/subpath "\/same\/path"/g);
       expect(matches?.length).toBe(1);
     });
   });
