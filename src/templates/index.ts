@@ -12,6 +12,8 @@ export type {
   TemplateConfig,
 } from './types.js';
 
+export type { ExtendedTemplateContext } from './engine.js';
+
 export {
   renderPrompt,
   loadTemplate,

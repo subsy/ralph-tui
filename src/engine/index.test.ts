@@ -71,7 +71,7 @@ function createMockTask(overrides: Partial<TrackerTask> = {}): TrackerTask {
  * Uses /tmp paths that don't exist to ensure filesystem functions
  * gracefully return empty strings.
  */
-function createMockConfig(): RalphConfig {
+function createMockConfig(overrides: Partial<RalphConfig> = {}): RalphConfig {
   return {
     cwd: '/tmp/ralph-test-nonexistent',
     model: 'test-model',
@@ -90,6 +90,7 @@ function createMockConfig(): RalphConfig {
       retryDelayMs: 5000,
       continueOnNonZeroExit: false,
     },
+    ...overrides,
   };
 }
 
@@ -975,6 +976,8 @@ describe('ExecutionEngine', () => {
       try {
         const task = createMockTask({ id: 'task-mem-1', title: 'Verify shared prompt path' });
         const mockTracker = createMockTracker([task]);
+        mockTracker.getTemplate = () =>
+          'Task: {{taskId}} - {{taskTitle}}{{#if memoryContext}}\n\n{{memoryContext}}{{/if}}';
 
         // 1. Disabled by default: custom .hbs untouched and 0 HTTP calls
         const disabledConfig = createMockConfig({

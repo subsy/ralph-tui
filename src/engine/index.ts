@@ -1133,6 +1133,27 @@ export class ExecutionEngine {
     // Build prompt (includes recent progress context + tracker-owned template)
     const prompt = await buildPrompt(task, this.config, this.tracker ?? undefined);
 
+    // Abort cleanly if stop() arrived while building prompt / awaiting memory recall
+    if (this.shouldStop) {
+      const endedAt = new Date();
+      const interruptedResult: IterationResult = {
+        iteration,
+        status: 'interrupted',
+        task,
+        taskCompleted: false,
+        promiseComplete: false,
+        durationMs: endedAt.getTime() - startedAt.getTime(),
+        startedAt: startedAt.toISOString(),
+        endedAt: endedAt.toISOString(),
+      };
+      this.emit({
+        type: 'iteration:completed',
+        timestamp: endedAt.toISOString(),
+        result: interruptedResult,
+      });
+      return interruptedResult;
+    }
+
     // Build agent flags
     const flags: string[] = [];
     if (this.config.model) {

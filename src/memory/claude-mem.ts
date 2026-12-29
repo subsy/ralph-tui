@@ -387,16 +387,17 @@ export function validateClaudeMemUrl(
     return { ok: false, reason: 'invalid-hostname' };
   }
 
-  if (allowRemote) {
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, reason: 'invalid-protocol' };
+  }
+
+  const isLoopback = isLoopbackHostname(rawHostPort) && isLoopbackHostname(parsedHostname);
+  if (!isLoopback) {
+    if (!allowRemote) {
+      return { ok: false, reason: 'loopback-required' };
+    }
     if (parsed.protocol !== 'https:') {
       return { ok: false, reason: 'remote-requires-https' };
-    }
-  } else {
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return { ok: false, reason: 'invalid-protocol' };
-    }
-    if (!isLoopbackHostname(rawHostPort) || !isLoopbackHostname(parsedHostname)) {
-      return { ok: false, reason: 'loopback-required' };
     }
   }
 
@@ -799,7 +800,7 @@ async function performHardenedRequest(options: HttpRequestOptions): Promise<Http
     const req = transport.request(
       {
         protocol: options.url.protocol,
-        hostname: options.url.hostname,
+        hostname: options.url.hostname.replace(/^\[|\]$/g, ''),
         port: options.url.port || undefined,
         path: `${options.url.pathname}${options.url.search}`,
         method: options.method,
@@ -1129,18 +1130,33 @@ export function extractTimelineStructuralIds(markdown: string): string[] {
  * Strip nested <private>...</private> spans in linear time (quote-aware on opening tag attributes).
  * Unclosed <private> tags at any nesting depth fail closed by redacting through the end of the string.
  */
+function matchesAsciiPrefixIgnoreCase(input: string, offset: number, literalLower: string): boolean {
+  if (offset + literalLower.length > input.length) {
+    return false;
+  }
+  for (let i = 0; i < literalLower.length; i++) {
+    let code = input.charCodeAt(offset + i);
+    if (code >= 65 && code <= 90) {
+      code += 32;
+    }
+    if (code !== literalLower.charCodeAt(i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function stripPrivateTags(input: string): string {
   if (!input) {
     return '';
   }
 
-  const lower = input.toLowerCase();
   const out: string[] = [];
   let cursor = 0;
   let depth = 0;
 
   while (cursor < input.length) {
-    const ltIdx = lower.indexOf('<', cursor);
+    const ltIdx = input.indexOf('<', cursor);
     if (ltIdx === -1) {
       if (depth === 0) {
         out.push(input.slice(cursor));
@@ -1148,7 +1164,7 @@ export function stripPrivateTags(input: string): string {
       break;
     }
 
-    if (lower.startsWith('<private', ltIdx)) {
+    if (matchesAsciiPrefixIgnoreCase(input, ltIdx, '<private')) {
       const afterKeyword = input[ltIdx + 8];
       const isValidOpenTag =
         afterKeyword === '>' ||
@@ -1202,18 +1218,26 @@ export function stripPrivateTags(input: string): string {
       }
     }
 
-    if (lower.startsWith('</private', ltIdx)) {
-      const closeEnd = lower.indexOf('>', ltIdx + 9);
-      if (closeEnd !== -1 && input.slice(ltIdx + 9, closeEnd).trim() === '') {
+    if (matchesAsciiPrefixIgnoreCase(input, ltIdx, '</private')) {
+      let scan = ltIdx + 9;
+      while (scan < input.length) {
+        const c = input.charCodeAt(scan);
+        if (c === 32 || c === 9 || c === 10 || c === 13) {
+          scan += 1;
+        } else {
+          break;
+        }
+      }
+      if (scan < input.length && input.charCodeAt(scan) === 62) {
         if (depth > 0) {
           depth -= 1;
           if (depth === 0) {
             out.push('[REDACTED]');
           }
         } else if (ltIdx >= cursor) {
-          out.push(input.slice(cursor, closeEnd + 1));
+          out.push(input.slice(cursor, scan + 1));
         }
-        cursor = closeEnd + 1;
+        cursor = scan + 1;
         continue;
       }
     }
@@ -1232,36 +1256,39 @@ export function stripPrivateTags(input: string): string {
 }
 
 /**
- * Strip PEM private key blocks in linear time without backtracking regexes.
+ * Strip PEM private key blocks in linear time without quadratic string copying.
  */
 function stripPemBlocks(input: string): string {
-  let result = input;
-  let searchFrom = 0;
+  const chunks: string[] = [];
+  let cursor = 0;
 
-  while (searchFrom < result.length) {
-    const beginIdx = result.indexOf('-----BEGIN ', searchFrom);
+  while (cursor < input.length) {
+    const beginIdx = input.indexOf('-----BEGIN ', cursor);
     if (beginIdx === -1) {
+      chunks.push(input.slice(cursor));
       break;
     }
-    const headerEnd = result.indexOf('-----', beginIdx + 11);
+    const headerEnd = input.indexOf('-----', beginIdx + 11);
     if (headerEnd === -1) {
+      chunks.push(input.slice(cursor));
       break;
     }
-    const endIdx = result.indexOf('-----END ', headerEnd + 5);
+    chunks.push(input.slice(cursor, beginIdx));
+    const endIdx = input.indexOf('-----END ', headerEnd + 5);
     if (endIdx === -1) {
-      result = `${result.slice(0, beginIdx)}[REDACTED_KEY]`;
+      chunks.push('[REDACTED_KEY]');
       break;
     }
-    const footerEnd = result.indexOf('-----', endIdx + 9);
+    const footerEnd = input.indexOf('-----', endIdx + 9);
     if (footerEnd === -1) {
-      result = `${result.slice(0, beginIdx)}[REDACTED_KEY]`;
+      chunks.push('[REDACTED_KEY]');
       break;
     }
-    result = `${result.slice(0, beginIdx)}[REDACTED_KEY]${result.slice(footerEnd + 5)}`;
-    searchFrom = beginIdx + 14;
+    chunks.push('[REDACTED_KEY]');
+    cursor = footerEnd + 5;
   }
 
-  return result;
+  return chunks.join('');
 }
 
 /**
@@ -1278,14 +1305,17 @@ export function redactSecrets(input: string): string {
   text = text
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [REDACTED]')
     .replace(/\b(?:sk-ant-|sk-proj-|sk-live-|sk-test-|sk-)[A-Za-z0-9_-]{12,}/g, '[REDACTED]')
-    .replace(/\b(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|xoxb|xoxp|xoxa|xapp|npm)_[A-Za-z0-9_-]{10,}/g, '[REDACTED]')
+    .replace(
+      /\b(?:(?:ghp|gho|ghu|ghs|ghr|github_pat|npm)_[A-Za-z0-9_-]{10,}|(?:glpat|xoxb|xoxp|xoxa|xoxs|xapp)-[A-Za-z0-9_-]{10,})/g,
+      '[REDACTED]'
+    )
     .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED]')
     .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, '[REDACTED]')
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]')
-    .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/\s:@]+):([^/\s@]+)@/g, '$1$2:[REDACTED]@')
+    .replace(/(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,15}:\/\/)([^/\s:@]+):([^/\s@]+)@/g, '$1$2:[REDACTED]@')
     .replace(
-      /\b([A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|SECRET))\s*[:=]\s*(['"]?)([^\s'"\r\n]{6,})\2/gi,
-      '$1=$2[REDACTED]$2'
+      /(["']?)\b([A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|SECRET))\1(\s*[:=]\s*)(['"]?)([^\s'",}\r\n]{6,})\4/gi,
+      '$1$2$1$3$4[REDACTED]$4'
     );
 
   // Strip ASCII control chars except newline/tab, and neutralize completion promise markers.
@@ -1452,7 +1482,7 @@ export function buildMemorySearchQuery(task: TrackerTask): string {
     parts.push(task.labels.slice(0, 4).join(' '));
   }
   if (task.description) {
-    parts.push(task.description.slice(0, 160));
+    parts.push(redactSecrets(stripPrivateTags(task.description)).slice(0, 160));
   }
   return sanitizeAndCapSnippet(parts.join(' '), 200);
 }
@@ -1779,6 +1809,15 @@ export async function resolveMemoryContextForTask(
         memoryContext: '',
         observationCount: 0,
         reason: 'budget-empty',
+      };
+    }
+
+    if (Date.now() > deadline) {
+      return {
+        status: 'unavailable',
+        memoryContext: '',
+        observationCount: 0,
+        reason: 'timeout',
       };
     }
 

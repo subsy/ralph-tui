@@ -12,6 +12,8 @@ import {
   CLAUDE_MEM_MAX_PAYLOAD_BYTES,
   CLAUDE_MEM_USER_AGENT,
   ClaudeMemClient,
+  buildMemorySearchQuery,
+  sanitizeAndCapSnippet,
   decodeBoundedPayload,
   extractTimelineStructuralIds,
   isLoopbackHostname,
@@ -720,5 +722,48 @@ describe('Claude-Mem loopback HTTP integration', () => {
     expect(capped.observationCount).toBeLessThanOrEqual(2);
     expect(capped.memoryContext.length).toBeLessThanOrEqual(240);
     expect(capped.memoryContext).not.toContain('Third');
+  });
+});
+
+describe('CodeRabbit review regressions', () => {
+  test('keeps HTTP loopback valid when allowRemote is true', () => {
+    const res = resolveClaudeMemConfig({ enabled: true, allowRemote: true }, '/tmp/repo');
+    expect(res.status).toBe('ready');
+    if (res.status === 'ready') {
+      expect(res.config.baseUrl).toBe('http://127.0.0.1:37777');
+    }
+  });
+
+  test('preserves source offsets around Unicode İ in stripPrivateTags', () => {
+    const out = sanitizeAndCapSnippet('İ <private>sensitive_note</private> visible', 280);
+    expect(out).not.toContain('sensitive_note');
+    expect(out).toContain('visible');
+  });
+
+  test('redacts Slack/GitLab hyphen tokens and quoted JSON credential fields in linear time', () => {
+    const t0 = Date.now();
+    const longAlpha = 'a'.repeat(32000);
+    expect(redactSecrets(longAlpha)).toBe(longAlpha);
+    expect(Date.now() - t0).toBeLessThan(100);
+
+    const slack = redactSecrets('token xoxb-1234567890-abcdef and glpat-abcdefghijkl1234');
+    expect(slack).not.toContain('1234567890');
+    expect(slack).not.toContain('abcdefghijkl1234');
+
+    const jsonSecret = redactSecrets('{"API_KEY":"super_secret_value_123"}');
+    expect(jsonSecret).not.toContain('super_secret_value_123');
+    expect(jsonSecret).toContain('"API_KEY":"[REDACTED]"');
+  });
+
+  test('redacts task description before 160-char truncation in buildMemorySearchQuery', () => {
+    const desc = `${'x'.repeat(135)} API_KEY="secret_value_near_boundary_123456"`;
+    const query = buildMemorySearchQuery({
+      id: 't1',
+      title: 'Fix auth',
+      status: 'open',
+      priority: 1,
+      description: desc,
+    });
+    expect(query).not.toContain('secret_value_near_boundary');
   });
 });

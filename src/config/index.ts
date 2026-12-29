@@ -282,7 +282,19 @@ function mergeConfigs(
     merged.parallel = { ...merged.parallel, ...project.parallel };
   }
   if (project.claudeMem !== undefined) {
-    merged.claudeMem = { ...merged.claudeMem, ...project.claudeMem };
+    const baseOverridesOrigin =
+      project.claudeMem.baseUrl !== undefined &&
+      project.claudeMem.baseUrl !== merged.claudeMem?.baseUrl;
+    const nextClaudeMem = { ...merged.claudeMem, ...project.claudeMem };
+    if (baseOverridesOrigin) {
+      if (project.claudeMem.authToken === undefined) {
+        delete nextClaudeMem.authToken;
+      }
+      if (project.claudeMem.allowRemote === undefined) {
+        delete nextClaudeMem.allowRemote;
+      }
+    }
+    merged.claudeMem = nextClaudeMem;
   }
 
   return merged;
@@ -727,7 +739,17 @@ export async function buildConfig(
     promptTemplate: options.promptPath ?? storedConfig.prompt_template,
     autoCommit: storedConfig.autoCommit ?? false,
     commitMessageTemplate: storedConfig.commitMessageTemplate,
-    claudeMem: storedConfig.claudeMem,
+    claudeMem:
+      storedConfig.claudeMem && !storedConfig.claudeMem.project
+        ? {
+            ...storedConfig.claudeMem,
+            project:
+              (options.cwd ?? DEFAULT_CONFIG.cwd)
+                .replace(/[\\/]+$/, '')
+                .split(/[\\/]/)
+                .pop() || undefined,
+          }
+        : storedConfig.claudeMem,
   };
 }
 
