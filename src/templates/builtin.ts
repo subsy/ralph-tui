@@ -28,6 +28,11 @@ export const DEFAULT_TEMPLATE = `## Task
 **Dependencies**: {{dependsOn}}
 {{/if}}
 
+{{#if memoryContext}}
+## Cross-Session Memory
+{{memoryContext}}
+
+{{/if}}
 {{#if recentProgress}}
 ## Previous Progress
 {{recentProgress}}
@@ -88,6 +93,11 @@ export const BEADS_TEMPLATE = `{{!-- Full PRD for project context (agent studies
 **Prerequisites**: {{dependsOn}}
 {{/if}}
 
+{{#if memoryContext}}
+## Cross-Session Memory
+{{memoryContext}}
+
+{{/if}}
 {{#if recentProgress}}
 ## Recent Progress
 {{recentProgress}}
@@ -186,6 +196,11 @@ This task depends on: {{dependsOn}}
 Completing this task will unblock: {{blocks}}
 {{/if}}
 
+{{#if memoryContext}}
+## Cross-Session Memory
+{{memoryContext}}
+
+{{/if}}
 {{#if recentProgress}}
 ## Recent Progress
 {{recentProgress}}
@@ -272,6 +287,11 @@ export const BEADS_RUST_TEMPLATE = `{{!-- Full PRD for project context (agent st
 **Prerequisites**: {{dependsOn}}
 {{/if}}
 
+{{#if memoryContext}}
+## Cross-Session Memory
+{{memoryContext}}
+
+{{/if}}
 {{#if recentProgress}}
 ## Recent Progress
 {{recentProgress}}
@@ -371,6 +391,11 @@ This task depends on: {{dependsOn}}
 Completing this task will unblock: {{blocks}}
 {{/if}}
 
+{{#if memoryContext}}
+## Cross-Session Memory
+{{memoryContext}}
+
+{{/if}}
 {{#if recentProgress}}
 ## Recent Progress
 {{recentProgress}}
@@ -461,6 +486,11 @@ export const JSON_TEMPLATE = `{{!-- Full PRD for project context (agent studies 
 **Prerequisites**: {{dependsOn}}
 {{/if}}
 
+{{#if memoryContext}}
+## Cross-Session Memory
+{{memoryContext}}
+
+{{/if}}
 {{#if recentProgress}}
 ## Recent Progress
 {{recentProgress}}
@@ -542,6 +572,11 @@ Progress: {{prd.completedCount}}/{{prd.totalCount}} stories completed.
 **Prerequisites**: {{dependsOn}}
 {{/if}}
 
+{{#if memoryContext}}
+## Cross-Session Memory
+{{memoryContext}}
+
+{{/if}}
 {{#if recentProgress}}
 ## Recent Progress
 {{recentProgress}}

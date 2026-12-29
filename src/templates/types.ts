@@ -103,6 +103,9 @@ export interface TemplateVariables {
 
   /** Why this task was selected (for beads-bv, includes PageRank info) */
   selectionReason: string;
+
+  /** Bounded, redacted cross-session memory context from Claude-Mem (optional) */
+  memoryContext: string;
 }
 
 /**

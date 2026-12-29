@@ -308,6 +308,9 @@ export interface ExtendedTemplateContext {
 
   /** Selection reason (for beads-bv tracker) */
   selectionReason?: string;
+
+  /** Bounded, redacted cross-session memory context (optional) */
+  memoryContext?: string;
 }
 
 /**
@@ -333,6 +336,7 @@ export function buildTemplateVariables(
   let prdCompletedCount = '0';
   let prdTotalCount = '0';
   let selectionReason = '';
+  let memoryContext = '';
 
   if (typeof extended === 'string') {
     recentProgress = extended;
@@ -340,6 +344,7 @@ export function buildTemplateVariables(
     recentProgress = extended.recentProgress ?? '';
     codebasePatterns = extended.codebasePatterns ?? '';
     selectionReason = extended.selectionReason ?? '';
+    memoryContext = extended.memoryContext ?? '';
 
     if (extended.prd) {
       prdName = extended.prd.name;
@@ -394,6 +399,8 @@ export function buildTemplateVariables(
     codebasePatterns,
     // New selection context variable
     selectionReason,
+    // Optional cross-session memory context
+    memoryContext,
   };
 }
 

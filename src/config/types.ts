@@ -161,6 +161,67 @@ export interface ConflictResolutionConfig {
 }
 
 /**
+ * Configuration for opt-in, read-only Claude-Mem (:37777) cross-session recall.
+ */
+export interface ClaudeMemConfig {
+  /** Enable cross-session memory recall in prompt templates (default: false) */
+  enabled?: boolean;
+
+  /** Worker base URL (default: 'http://127.0.0.1:37777', loopback-only unless allowRemote=true) */
+  baseUrl?: string;
+
+  /** Project namespace for fail-closed isolation (defaults to workspace directory name) */
+  project?: string;
+
+  /** Read-only guard: writes/saves remain disabled in PR #1 (default: false) */
+  allowSave?: false;
+
+  /** Allow non-loopback https:// endpoints when explicitly opted in (default: false) */
+  allowRemote?: boolean;
+
+  /** Bounded HTTP request timeout in milliseconds (default: 1500) */
+  timeoutMs?: number;
+
+  /** Maximum recalled observations included in memoryContext (default: 4) */
+  maxObservations?: number;
+
+  /** Maximum characters per recalled observation snippet (default: 280) */
+  maxSnippetChars?: number;
+
+  /** Maximum total characters for rendered memoryContext (default: 1600) */
+  maxContextChars?: number;
+
+  /** Optional Bearer token for authenticated remote endpoints (omitted from /api/health) */
+  authToken?: string;
+}
+
+/**
+ * Default Claude-Mem configuration (disabled and strictly read-only by default).
+ */
+export const DEFAULT_CLAUDE_MEM_CONFIG: Required<
+  Pick<
+    ClaudeMemConfig,
+    | 'enabled'
+    | 'baseUrl'
+    | 'allowSave'
+    | 'allowRemote'
+    | 'timeoutMs'
+    | 'maxObservations'
+    | 'maxSnippetChars'
+    | 'maxContextChars'
+  >
+> = {
+  enabled: false,
+  baseUrl: 'http://127.0.0.1:37777',
+  allowSave: false,
+  allowRemote: false,
+  timeoutMs: 1500,
+  maxObservations: 4,
+  maxSnippetChars: 280,
+  maxContextChars: 1600,
+};
+
+/**
  * Runtime options that can be passed via CLI flags
  */
 export interface RuntimeOptions {
@@ -373,6 +434,9 @@ export interface StoredConfig {
 
   /** Conflict resolution configuration for parallel execution */
   conflictResolution?: ConflictResolutionConfig;
+
+  /** Opt-in read-only Claude-Mem (:37777) cross-session recall configuration */
+  claudeMem?: ClaudeMemConfig;
 }
 
 /**
@@ -451,6 +515,9 @@ export interface RalphConfig {
 
   /** Conflict resolution configuration for parallel execution */
   conflictResolution?: ConflictResolutionConfig;
+
+  /** Opt-in read-only Claude-Mem (:37777) cross-session recall configuration */
+  claudeMem?: ClaudeMemConfig;
 }
 
 /**

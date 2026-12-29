@@ -772,3 +772,46 @@ describe('formatConfigErrors', () => {
     expect(formatted).toContain('Configuration error in /config.toml');
   });
 });
+
+describe('StoredConfigSchema claudeMem field', () => {
+  test('accepts valid opt-in read-only claudeMem config', () => {
+    const result = StoredConfigSchema.parse({
+      claudeMem: {
+        enabled: true,
+        baseUrl: 'http://127.0.0.1:37777',
+        project: 'ralph-tui',
+        allowSave: false,
+        allowRemote: false,
+        timeoutMs: 1500,
+        maxObservations: 4,
+        maxSnippetChars: 280,
+        maxContextChars: 1600,
+      },
+    });
+    expect(result.claudeMem?.enabled).toBe(true);
+    expect(result.claudeMem?.allowSave).toBe(false);
+  });
+
+  test('rejects allowSave=true, unknown nested keys, and control chars in project', () => {
+    expect(() =>
+      StoredConfigSchema.parse({
+        claudeMem: { enabled: true, allowSave: true },
+      })
+    ).toThrow();
+    expect(() =>
+      StoredConfigSchema.parse({
+        claudeMem: { enabled: true, unknownOption: 'x' },
+      })
+    ).toThrow();
+    expect(() =>
+      StoredConfigSchema.parse({
+        claudeMem: { enabled: true, project: 'bad\nname' },
+      })
+    ).toThrow();
+    expect(() =>
+      StoredConfigSchema.parse({
+        claudeMem: { enabled: true, timeoutMs: 50 },
+      })
+    ).toThrow();
+  });
+});

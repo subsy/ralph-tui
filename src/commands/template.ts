@@ -113,7 +113,7 @@ ${BOLD}Template Variables:${RESET}
             {{currentDate}}, {{currentTimestamp}}
   ${DIM}PRD:${RESET}      {{prdName}}, {{prdDescription}}, {{prdContent}}
             {{prdCompletedCount}}, {{prdTotalCount}}
-  ${DIM}Progress:${RESET} {{recentProgress}}, {{codebasePatterns}}, {{selectionReason}}
+  ${DIM}Progress:${RESET} {{recentProgress}}, {{codebasePatterns}}, {{selectionReason}}, {{memoryContext}}
 `);
 }
 

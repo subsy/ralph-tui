@@ -18,7 +18,9 @@ import { DroidAgentPlugin } from '../plugins/agents/droid/index.js';
 import type { AgentPlugin } from '../plugins/agents/types.js';
 import type { TrackerPlugin, TrackerTask, TaskFilter } from '../plugins/trackers/types.js';
 import type { RalphConfig } from '../config/types.js';
-import { ExecutionEngine } from './index.js';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { ExecutionEngine, buildPrompt } from './index.js';
 import { Worker } from '../parallel/worker.js';
 import { resolveWorkerProgressFile } from '../logs/progress.js';
 import { resolve } from 'node:path';
@@ -921,6 +923,111 @@ describe('ExecutionEngine', () => {
       // Should not emit any events
       const refreshEvents = events.filter((e) => e.type === 'tasks:refreshed');
       expect(refreshEvents).toHaveLength(0);
+    });
+  });
+
+  describe('claudeMem prompt path parity', () => {
+    test('routes buildPrompt and generatePromptPreview through the same fail-closed path and leaves custom templates untouched when disabled', async () => {
+      const tempDir = await mkdtemp(join(tmpdir(), 'ralph-claude-mem-preview-'));
+      const customTemplatePath = join(tempDir, 'custom.hbs');
+      const customTemplateContent = 'Custom Task {{taskId}}: {{taskTitle}}\n';
+      await writeFile(customTemplatePath, customTemplateContent, 'utf-8');
+
+      let serverCalls = 0;
+      const server = http.createServer((req, res) => {
+        serverCalls += 1;
+        const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+        if (reqUrl.pathname === '/api/health') {
+          res.writeHead(200);
+          res.end(JSON.stringify({ status: 'ok' }));
+          return;
+        }
+        if (reqUrl.pathname === '/api/search') {
+          res.writeHead(200);
+          res.end(JSON.stringify({ observations: [{ id: 5, project: 'ralph-tui' }] }));
+          return;
+        }
+        if (reqUrl.pathname === '/api/observations/batch') {
+          res.writeHead(200);
+          res.end(
+            JSON.stringify({
+              observations: [
+                { id: 5, project: 'ralph-tui', title: 'Decision', text: 'Keep preview and live path identical.' },
+              ],
+            })
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', () => resolveListen()));
+      const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+      let serverClosed = false;
+      const closeServer = async (): Promise<void> => {
+        if (serverClosed) return;
+        serverClosed = true;
+        await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+      };
+
+      try {
+        const task = createMockTask({ id: 'task-mem-1', title: 'Verify shared prompt path' });
+        const mockTracker = createMockTracker([task]);
+
+        // 1. Disabled by default: custom .hbs untouched and 0 HTTP calls
+        const disabledConfig = createMockConfig({
+          cwd: tempDir,
+          promptTemplate: customTemplatePath,
+        });
+        const disabledEngine = new ExecutionEngine(disabledConfig);
+        (disabledEngine as unknown as { tracker: TrackerPlugin }).tracker = mockTracker;
+        const disabledPreview = await disabledEngine.generatePromptPreview('task-mem-1');
+        const disabledBuilt = await buildPrompt(task, disabledConfig, mockTracker);
+
+        expect(disabledPreview.success).toBe(true);
+        if (disabledPreview.success) {
+          expect(disabledPreview.prompt).toBe(disabledBuilt);
+          expect(disabledPreview.prompt).toBe('Custom Task task-mem-1: Verify shared prompt path');
+        }
+        expect(serverCalls).toBe(0);
+
+        // 2. Enabled with live loopback server: both buildPrompt and generatePromptPreview render memoryContext
+        const enabledConfig = createMockConfig({
+          cwd: tempDir,
+          claudeMem: {
+            enabled: true,
+            baseUrl,
+            project: 'ralph-tui',
+            allowSave: false,
+            allowRemote: false,
+          },
+        });
+        const enabledEngine = new ExecutionEngine(enabledConfig);
+        (enabledEngine as unknown as { tracker: TrackerPlugin }).tracker = mockTracker;
+        const enabledPreview = await enabledEngine.generatePromptPreview('task-mem-1');
+        const enabledBuilt = await buildPrompt(task, enabledConfig, mockTracker);
+
+        expect(enabledPreview.success).toBe(true);
+        if (enabledPreview.success) {
+          expect(enabledPreview.prompt).toBe(enabledBuilt);
+          expect(enabledPreview.prompt).toContain('Keep preview and live path identical.');
+        }
+
+        // 3. Unavailable server: both paths fail closed cleanly with identical output
+        await closeServer();
+        const failBuilt = await buildPrompt(task, enabledConfig, mockTracker);
+        const failPreview = await enabledEngine.generatePromptPreview('task-mem-1');
+        expect(failPreview.success).toBe(true);
+        if (failPreview.success) {
+          expect(failPreview.prompt).toBe(failBuilt);
+          expect(failPreview.prompt).not.toContain('Cross-Session Memory');
+        }
+      } finally {
+        await closeServer();
+        await rm(tempDir, { recursive: true, force: true });
+      }
     });
   });
 });
