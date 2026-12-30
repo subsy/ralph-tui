@@ -777,6 +777,19 @@ describe('CodeRabbit review regressions', () => {
     expect(jsonSecret).not.toContain('abc,def}secret');
     expect(jsonSecret).toContain('"API_KEY":"[REDACTED]"');
     expect(jsonSecret).toContain('"PASSWORD":"[REDACTED]"');
+
+    const shellTrailingBackslash = redactSecrets("PASSWORD='synthetic_secret_value\\' after");
+    expect(shellTrailingBackslash).not.toContain('synthetic_secret_value');
+    expect(shellTrailingBackslash).toContain("PASSWORD='[REDACTED]' after");
+
+    const escapedQuote = redactSecrets('{"PASSWORD":"abc\\"def_secret_value"}');
+    expect(escapedQuote).not.toContain('def_secret_value');
+    expect(escapedQuote).toContain('"PASSWORD":"[REDACTED]"');
+
+    const t1 = Date.now();
+    const manyBackslashes = `PASSWORD="${'\\'.repeat(16000)}unclosed`;
+    redactSecrets(manyBackslashes);
+    expect(Date.now() - t1).toBeLessThan(100);
   });
 
   test('redacts task description before 160-char truncation in buildMemorySearchQuery', () => {
