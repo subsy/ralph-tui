@@ -744,7 +744,7 @@ export async function buildConfig(
         ? {
             ...storedConfig.claudeMem,
             project:
-              (options.cwd ?? DEFAULT_CONFIG.cwd)
+              resolve(options.cwd ?? DEFAULT_CONFIG.cwd)
                 .replace(/[\\/]+$/, '')
                 .split(/[\\/]/)
                 .pop() || undefined,

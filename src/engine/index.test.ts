@@ -1026,6 +1026,7 @@ describe('ExecutionEngine', () => {
         if (failPreview.success) {
           expect(failPreview.prompt).toBe(failBuilt);
           expect(failPreview.prompt).not.toContain('Cross-Session Memory');
+          expect(failPreview.prompt).not.toContain('Keep preview and live path identical.');
         }
       } finally {
         await closeServer();

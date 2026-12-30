@@ -1314,8 +1314,16 @@ export function redactSecrets(input: string): string {
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]')
     .replace(/(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,15}:\/\/)([^/\s:@]+):([^/\s@]+)@/g, '$1$2:[REDACTED]@')
     .replace(
-      /(["']?)\b([A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|SECRET))\1(\s*[:=]\s*)(['"]?)([^\s'",}\r\n]{6,})\4/gi,
-      '$1$2$1$3$4[REDACTED]$4'
+      /(["']?)\b([A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|SECRET))\1(\s*[:=]\s*)(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s'",}\r\n]{6,}))/gi,
+      (_match, kq: string, key: string, sep: string, dqVal?: string, sqVal?: string) => {
+        if (dqVal !== undefined) {
+          return `${kq}${key}${kq}${sep}"[REDACTED]"`;
+        }
+        if (sqVal !== undefined) {
+          return `${kq}${key}${kq}${sep}'[REDACTED]'`;
+        }
+        return `${kq}${key}${kq}${sep}[REDACTED]`;
+      }
     );
 
   // Strip ASCII control chars except newline/tab, and neutralize completion promise markers.

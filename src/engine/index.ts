@@ -1151,6 +1151,8 @@ export class ExecutionEngine {
         timestamp: endedAt.toISOString(),
         result: interruptedResult,
       });
+      this.applyPendingUserAgentSwap();
+      this.state.currentTask = null;
       return interruptedResult;
     }
 

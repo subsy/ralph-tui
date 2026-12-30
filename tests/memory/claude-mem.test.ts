@@ -750,9 +750,11 @@ describe('CodeRabbit review regressions', () => {
     expect(slack).not.toContain('1234567890');
     expect(slack).not.toContain('abcdefghijkl1234');
 
-    const jsonSecret = redactSecrets('{"API_KEY":"super_secret_value_123"}');
+    const jsonSecret = redactSecrets('{"API_KEY":"super_secret_value_123","PASSWORD":"abc,def}secret"}');
     expect(jsonSecret).not.toContain('super_secret_value_123');
+    expect(jsonSecret).not.toContain('abc,def}secret');
     expect(jsonSecret).toContain('"API_KEY":"[REDACTED]"');
+    expect(jsonSecret).toContain('"PASSWORD":"[REDACTED]"');
   });
 
   test('redacts task description before 160-char truncation in buildMemorySearchQuery', () => {
@@ -764,6 +766,6 @@ describe('CodeRabbit review regressions', () => {
       priority: 1,
       description: desc,
     });
-    expect(query).not.toContain('secret_value_near_boundary');
+    expect(query).not.toContain('secret_value_ne');
   });
 });
