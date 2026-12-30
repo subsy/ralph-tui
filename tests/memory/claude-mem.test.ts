@@ -320,6 +320,28 @@ describe('Claude-Mem redaction and snippet budget caps', () => {
     expect(cleaned).not.toContain('BEGIN RSA PRIVATE KEY');
     expect(cleaned).not.toContain('<promise>COMPLETE</promise>');
     expect(cleaned).toContain('[promise:COMPLETE]');
+
+    const escapedJsonSecret = '{"PASSWORD":"secret\\"remaining_sensitive_value",\'SECRET\':\'val\\\'remaining_secret\'}';
+    const cleanedEscaped = redactSecrets(escapedJsonSecret);
+    expect(cleanedEscaped).toBe('{"PASSWORD":"[REDACTED]",\'SECRET\':\'[REDACTED]\'}');
+    expect(cleanedEscaped).not.toContain('remaining_sensitive_value');
+    expect(cleanedEscaped).not.toContain('remaining_secret');
+
+    const formattedWithEscapedSecret = sanitizeAndCapSnippet(
+      '{"PASSWORD":"secret\\"remaining_sensitive_value"}',
+      240
+    );
+    expect(formattedWithEscapedSecret).toContain('"[REDACTED]"');
+    expect(formattedWithEscapedSecret).not.toContain('remaining_sensitive_value');
+
+    const queryWithEscapedSecret = buildMemorySearchQuery({
+      id: 't-1',
+      title: 'Fix auth',
+      status: 'open',
+      priority: 1,
+      description: '{"PASSWORD":"secret\\"remaining_sensitive_value"}',
+    });
+    expect(queryWithEscapedSecret).not.toContain('remaining_sensitive_value');
   });
 });
 

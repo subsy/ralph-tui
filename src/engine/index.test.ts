@@ -1018,15 +1018,14 @@ describe('ExecutionEngine', () => {
           expect(enabledPreview.prompt).toContain('Keep preview and live path identical.');
         }
 
-        // 3. Unavailable server: both paths fail closed cleanly with identical output
+        // 3. Unavailable server: both paths fail closed cleanly with identical empty-memory output
         await closeServer();
         const failBuilt = await buildPrompt(task, enabledConfig, mockTracker);
         const failPreview = await enabledEngine.generatePromptPreview('task-mem-1');
         expect(failPreview.success).toBe(true);
         if (failPreview.success) {
+          expect(failBuilt).toBe('Task: task-mem-1 - Verify shared prompt path');
           expect(failPreview.prompt).toBe(failBuilt);
-          expect(failPreview.prompt).not.toContain('Cross-Session Memory');
-          expect(failPreview.prompt).not.toContain('Keep preview and live path identical.');
         }
       } finally {
         await closeServer();
