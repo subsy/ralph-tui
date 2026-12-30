@@ -782,14 +782,48 @@ describe('CodeRabbit review regressions', () => {
     expect(shellTrailingBackslash).not.toContain('synthetic_secret_value');
     expect(shellTrailingBackslash).toContain("PASSWORD='[REDACTED]' after");
 
+    const adjacentShellSecrets = redactSecrets(
+      "PASSWORD='synthetic_secret_one\\' API_KEY='synthetic_secret_two'"
+    );
+    expect(adjacentShellSecrets).not.toContain('synthetic_secret_one');
+    expect(adjacentShellSecrets).not.toContain('synthetic_secret_two');
+    expect(adjacentShellSecrets).toBe("PASSWORD='[REDACTED]' API_KEY='[REDACTED]'");
+
+    const adjacentDoubleQuoteSecrets = redactSecrets(
+      'PASSWORD="synthetic_secret_one\\" API_KEY="synthetic_secret_two"'
+    );
+    expect(adjacentDoubleQuoteSecrets).not.toContain('synthetic_secret_one');
+    expect(adjacentDoubleQuoteSecrets).not.toContain('synthetic_secret_two');
+    expect(adjacentDoubleQuoteSecrets).toBe('PASSWORD="[REDACTED]" API_KEY="[REDACTED]"');
+
+    const escapedJsonQuotes = redactSecrets('{\\"PASSWORD\\":\\"hunter2secret\\"}');
+    expect(escapedJsonQuotes).not.toContain('hunter2secret');
+    expect(escapedJsonQuotes).toBe('{\\"PASSWORD\\":\\"[REDACTED]\\"}');
+
+    const unterminatedDoubleQuote = redactSecrets('PASSWORD="unclosedsecretvalue');
+    expect(unterminatedDoubleQuote).not.toContain('unclosedsecretvalue');
+    expect(unterminatedDoubleQuote).toBe('PASSWORD="[REDACTED]');
+
+    const unterminatedSingleQuote = redactSecrets("API_KEY='unclosed_single_secret\nSAFE=ok");
+    expect(unterminatedSingleQuote).not.toContain('unclosed_single_secret');
+    expect(unterminatedSingleQuote).toBe("API_KEY='[REDACTED]\nSAFE=ok");
+
     const escapedQuote = redactSecrets('{"PASSWORD":"abc\\"def_secret_value"}');
     expect(escapedQuote).not.toContain('def_secret_value');
     expect(escapedQuote).toContain('"PASSWORD":"[REDACTED]"');
 
     const t1 = Date.now();
     const manyBackslashes = `PASSWORD="${'\\'.repeat(16000)}unclosed`;
-    redactSecrets(manyBackslashes);
+    const redactedManyBackslashes = redactSecrets(manyBackslashes);
     expect(Date.now() - t1).toBeLessThan(100);
+    expect(redactedManyBackslashes).not.toContain('unclosed');
+    expect(redactedManyBackslashes).toBe('PASSWORD="[REDACTED]');
+
+    const t2 = Date.now();
+    const repeatedShellBackslash = "PASSWORD='secret1\\' ".repeat(2000);
+    const redactedRepeated = redactSecrets(repeatedShellBackslash);
+    expect(Date.now() - t2).toBeLessThan(150);
+    expect(redactedRepeated).not.toContain('secret1');
   });
 
   test('redacts task description before 160-char truncation in buildMemorySearchQuery', () => {

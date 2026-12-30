@@ -1291,6 +1291,203 @@ function stripPemBlocks(input: string): string {
   return chunks.join('');
 }
 
+const CREDENTIAL_KEY_ASSIGNMENT_RE =
+  /(?:\\?"|\\?')?\b[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|SECRET)(?:\\?"|\\?')?\s*[:=]/i;
+
+const CREDENTIAL_KEY_PREFIX_RE =
+  /((?:\\?"|\\?')?)\b([A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|SECRET))(\1)(\s*[:=]\s*)/gi;
+
+const MIN_CREDENTIAL_VALUE_CHARS = 6;
+
+function findLineEnd(text: string, from: number): number {
+  let i = from;
+  while (i < text.length && text[i] !== '\r' && text[i] !== '\n') {
+    i++;
+  }
+  return i;
+}
+
+function countPrecedingBackslashes(text: string, index: number, floor: number): number {
+  let count = 0;
+  let i = index - 1;
+  while (i >= floor && text[i] === '\\') {
+    count++;
+    i--;
+  }
+  return count;
+}
+
+/**
+ * Redact key=value / key:value credential assignments in strict linear time.
+ * Handles plain quotes, backslash-escaped JSON quotes (\"key\":\"val\"),
+ * adjacent shell assignments with trailing backslashes, and unterminated quotes.
+ */
+function redactCredentialAssignments(text: string): string {
+  CREDENTIAL_KEY_PREFIX_RE.lastIndex = 0;
+  let out = '';
+  let cursor = 0;
+  let cachedLineEnd = -1;
+  let match: RegExpExecArray | null;
+
+  while ((match = CREDENTIAL_KEY_PREFIX_RE.exec(text)) !== null) {
+    const matchStart = match.index;
+    if (matchStart < cursor) {
+      CREDENTIAL_KEY_PREFIX_RE.lastIndex = cursor;
+      continue;
+    }
+
+    const prefix = match[0]!;
+    const valStart = matchStart + prefix.length;
+    if (valStart >= text.length) {
+      break;
+    }
+
+    const ch = text[valStart]!;
+    const nextCh = valStart + 1 < text.length ? text[valStart + 1]! : '';
+    if (valStart >= cachedLineEnd) {
+      cachedLineEnd = findLineEnd(text, valStart);
+    }
+    const lineEnd = cachedLineEnd;
+
+    // Case 1: Backslash-escaped quote delimiter (\"...\" or \'...\')
+    if (ch === '\\' && (nextCh === '"' || nextCh === "'")) {
+      const q = nextCh;
+      const contentStart = valStart + 2;
+      let firstClose = -1;
+      let cleanClose = -1;
+      for (let i = contentStart; i + 1 < lineEnd; i++) {
+        if (text[i] === '\\' && text[i + 1] === q) {
+          const bs = countPrecedingBackslashes(text, i + 1, contentStart);
+          if (firstClose === -1) {
+            firstClose = i;
+          }
+          if (bs === 1) {
+            cleanClose = i;
+            break;
+          }
+        }
+      }
+
+      let endIdx: number;
+      let closeDelim: string;
+      if (cleanClose !== -1) {
+        if (
+          firstClose !== -1 &&
+          firstClose < cleanClose &&
+          CREDENTIAL_KEY_ASSIGNMENT_RE.test(text.slice(firstClose + 2, cleanClose))
+        ) {
+          endIdx = firstClose + 2;
+          closeDelim = `\\${q}`;
+        } else {
+          endIdx = cleanClose + 2;
+          closeDelim = `\\${q}`;
+        }
+      } else if (firstClose !== -1) {
+        endIdx = firstClose + 2;
+        closeDelim = `\\${q}`;
+      } else {
+        // Unterminated backslash-escaped quote: redact through end of line.
+        endIdx = lineEnd;
+        closeDelim = '';
+      }
+
+      const contentLen =
+        closeDelim.length > 0 ? endIdx - closeDelim.length - contentStart : endIdx - contentStart;
+      if (contentLen >= MIN_CREDENTIAL_VALUE_CHARS) {
+        out += text.slice(cursor, valStart);
+        out += `\\${q}[REDACTED]${closeDelim}`;
+        cursor = endIdx;
+        CREDENTIAL_KEY_PREFIX_RE.lastIndex = cursor;
+      } else {
+        // Advance past short quoted value without eating adjacent assignments.
+        out += text.slice(cursor, endIdx);
+        cursor = endIdx;
+        CREDENTIAL_KEY_PREFIX_RE.lastIndex = cursor;
+      }
+      continue;
+    }
+
+    // Case 2: Standard single- or double-quoted value ("..." or '...')
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      const contentStart = valStart + 1;
+      let firstClose = -1;
+      let escapedClose = -1;
+      for (let i = contentStart; i < lineEnd; i++) {
+        if (text[i] === q) {
+          if (firstClose === -1) {
+            firstClose = i;
+          }
+          const bs = countPrecedingBackslashes(text, i, contentStart);
+          if (bs % 2 === 0) {
+            escapedClose = i;
+            break;
+          }
+        }
+      }
+
+      let endIdx: number;
+      let closeDelim: string;
+      if (escapedClose !== -1) {
+        if (
+          firstClose !== -1 &&
+          firstClose < escapedClose &&
+          CREDENTIAL_KEY_ASSIGNMENT_RE.test(text.slice(firstClose + 1, escapedClose))
+        ) {
+          // A trailing backslash before the closing quote would otherwise swallow
+          // the next credential key (e.g. PASSWORD='foo\' API_KEY='bar12345').
+          endIdx = firstClose + 1;
+          closeDelim = q;
+        } else {
+          endIdx = escapedClose + 1;
+          closeDelim = q;
+        }
+      } else if (firstClose !== -1) {
+        // Literal trailing backslash before the only closing quote on this line.
+        endIdx = firstClose + 1;
+        closeDelim = q;
+      } else {
+        // Unterminated quoted credential value: redact through end of line.
+        endIdx = lineEnd;
+        closeDelim = '';
+      }
+
+      const contentLen =
+        closeDelim.length > 0 ? endIdx - closeDelim.length - contentStart : endIdx - contentStart;
+      if (contentLen >= MIN_CREDENTIAL_VALUE_CHARS) {
+        out += text.slice(cursor, valStart);
+        out += `${q}[REDACTED]${closeDelim}`;
+        cursor = endIdx;
+        CREDENTIAL_KEY_PREFIX_RE.lastIndex = cursor;
+      } else {
+        out += text.slice(cursor, endIdx);
+        cursor = endIdx;
+        CREDENTIAL_KEY_PREFIX_RE.lastIndex = cursor;
+      }
+      continue;
+    }
+
+    // Case 3: Unquoted value
+    let endIdx = valStart;
+    while (endIdx < lineEnd) {
+      const c = text[endIdx]!;
+      if (c === ' ' || c === '\t' || c === "'" || c === '"' || c === ',' || c === '}') {
+        break;
+      }
+      endIdx++;
+    }
+    if (endIdx - valStart >= MIN_CREDENTIAL_VALUE_CHARS) {
+      out += text.slice(cursor, valStart);
+      out += '[REDACTED]';
+      cursor = endIdx;
+      CREDENTIAL_KEY_PREFIX_RE.lastIndex = cursor;
+    }
+  }
+
+  out += text.slice(cursor);
+  return out;
+}
+
 /**
  * Redact common secrets, tokens, credentials, and control characters in linear time.
  */
@@ -1312,28 +1509,9 @@ export function redactSecrets(input: string): string {
     .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED]')
     .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, '[REDACTED]')
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]')
-    .replace(/(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,15}:\/\/)([^/\s:@]+):([^/\s@]+)@/g, '$1$2:[REDACTED]@')
-    .replace(
-      /(["']?)\b([A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|SECRET))\1(\s*[:=]\s*)(?:"((?:\\[^\r\n]|[^"\\\r\n]){6,})"|"([^"\r\n]{6,})"|'((?:\\[^\r\n]|[^'\\\r\n]){6,})'|'([^'\r\n]{6,})'|([^\s'",}\r\n]{6,}))/gi,
-      (
-        _match,
-        kq: string,
-        key: string,
-        sep: string,
-        dqEsc?: string,
-        dqLit?: string,
-        sqEsc?: string,
-        sqLit?: string
-      ) => {
-        if (dqEsc !== undefined || dqLit !== undefined) {
-          return `${kq}${key}${kq}${sep}"[REDACTED]"`;
-        }
-        if (sqEsc !== undefined || sqLit !== undefined) {
-          return `${kq}${key}${kq}${sep}'[REDACTED]'`;
-        }
-        return `${kq}${key}${kq}${sep}[REDACTED]`;
-      }
-    );
+    .replace(/(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,15}:\/\/)([^/\s:@]+):([^/\s@]+)@/g, '$1$2:[REDACTED]@');
+
+  text = redactCredentialAssignments(text);
 
   // Strip ASCII control chars except newline/tab, and neutralize completion promise markers.
   let cleaned = '';
