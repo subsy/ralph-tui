@@ -812,6 +812,14 @@ describe('CodeRabbit review regressions', () => {
     expect(escapedQuote).not.toContain('def_secret_value');
     expect(escapedQuote).toContain('"PASSWORD":"[REDACTED]"');
 
+    const jsonEscapedAssignment = redactSecrets('{"PASSWORD":"a\\" API_KEY=ok tail_secret"}');
+    expect(jsonEscapedAssignment).toBe('{"PASSWORD":"[REDACTED]"}');
+    expect(jsonEscapedAssignment).not.toContain('tail_secret');
+
+    const shellEscapedAssignmentInsideString = redactSecrets('PASSWORD="a\\" API_KEY=ok tail_secret"');
+    expect(shellEscapedAssignmentInsideString).toBe('PASSWORD="[REDACTED]"');
+    expect(shellEscapedAssignmentInsideString).not.toContain('tail_secret');
+
     const t1 = Date.now();
     const manyBackslashes = `PASSWORD="${'\\'.repeat(16000)}unclosed`;
     const redactedManyBackslashes = redactSecrets(manyBackslashes);

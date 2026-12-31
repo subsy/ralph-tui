@@ -1291,8 +1291,8 @@ function stripPemBlocks(input: string): string {
   return chunks.join('');
 }
 
-const CREDENTIAL_KEY_ASSIGNMENT_RE =
-  /(?:\\?"|\\?')?\b[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|SECRET)(?:\\?"|\\?')?\s*[:=]/i;
+const CREDENTIAL_KEY_ASSIGNMENT_AT_END_RE =
+  /(?:^|\s)[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|SECRET)\s*=\s*$/i;
 
 const CREDENTIAL_KEY_PREFIX_RE =
   /((?:\\?"|\\?')?)\b([A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|PASSWORD|SECRET))(\1)(\s*[:=]\s*)/gi;
@@ -1337,6 +1337,7 @@ function redactCredentialAssignments(text: string): string {
     }
 
     const prefix = match[0]!;
+    const isShellAssignment = match[1] === '' && !match[4]!.includes(':');
     const valStart = matchStart + prefix.length;
     if (valStart >= text.length) {
       break;
@@ -1372,9 +1373,10 @@ function redactCredentialAssignments(text: string): string {
       let closeDelim: string;
       if (cleanClose !== -1) {
         if (
+          isShellAssignment &&
           firstClose !== -1 &&
           firstClose < cleanClose &&
-          CREDENTIAL_KEY_ASSIGNMENT_RE.test(text.slice(firstClose + 2, cleanClose))
+          CREDENTIAL_KEY_ASSIGNMENT_AT_END_RE.test(text.slice(firstClose + 2, cleanClose))
         ) {
           endIdx = firstClose + 2;
           closeDelim = `\\${q}`;
@@ -1430,9 +1432,10 @@ function redactCredentialAssignments(text: string): string {
       let closeDelim: string;
       if (escapedClose !== -1) {
         if (
+          isShellAssignment &&
           firstClose !== -1 &&
           firstClose < escapedClose &&
-          CREDENTIAL_KEY_ASSIGNMENT_RE.test(text.slice(firstClose + 1, escapedClose))
+          CREDENTIAL_KEY_ASSIGNMENT_AT_END_RE.test(text.slice(firstClose + 1, escapedClose))
         ) {
           // A trailing backslash before the closing quote would otherwise swallow
           // the next credential key (e.g. PASSWORD='foo\' API_KEY='bar12345').
