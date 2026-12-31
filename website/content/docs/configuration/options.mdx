@@ -448,6 +448,35 @@ Env filter: no vars matched exclusion patterns (*_API_KEY, *_SECRET_KEY, *_SECRE
 If you're experiencing unexpected API credit usage while using a Max subscription, run `ralph-tui doctor` to verify that `ANTHROPIC_API_KEY` is listed under "Blocked". If it's not, check whether Bun is loading it from a `.env` file.
 </Callout>
 
+## Cross-Session Memory (`[claudeMem]`)
+
+Optional, disabled-by-default, read-only recall from a local [Claude-Mem](https://github.com/thedotmack/claude-mem) worker (`127.0.0.1:37777`) exposed to prompt templates as `{{memoryContext}}`.
+
+```toml
+[claudeMem]
+enabled = true
+baseUrl = "http://127.0.0.1:37777"
+project = "my-repo"
+allowSave = false
+allowRemote = false
+timeoutMs = 1500
+maxObservations = 4
+maxSnippetChars = 280
+maxContextChars = 1600
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `enabled` | boolean | `false` | Enable read-only recall into `{{memoryContext}}` for `buildPrompt` and `generatePromptPreview` |
+| `baseUrl` | string | `"http://127.0.0.1:37777"` | Loopback worker URL (`127.0.0.0/8`, `localhost`, `::1`, `::ffff:127.0.0.0/104`) |
+| `project` | string | Workspace folder name | Project namespace for fail-closed isolation |
+| `allowSave` | `false` | `false` | Read-only boundary guard; writes remain disabled |
+| `allowRemote` | boolean | `false` | Require `https://` when opting into a non-loopback endpoint |
+| `timeoutMs` | number | `1500` | Bounded request timeout in ms (100–10000); fails closed with zero retries |
+| `maxObservations` | number | `4` | Max observations included in `{{memoryContext}}` (1–10) |
+| `maxSnippetChars` | number | `280` | Max characters per recalled snippet after `<private>` and secret redaction (80–1000) |
+| `maxContextChars` | number | `1600` | Max total character budget for `{{memoryContext}}` (200–8000) |
+
 ## Notifications
 
 Configure desktop notifications for iteration events.

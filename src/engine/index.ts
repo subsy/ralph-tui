@@ -59,7 +59,8 @@ import { updateSessionIteration, updateSessionStatus, updateSessionMaxIterations
 import { saveIterationLog, buildSubagentTrace, getRecentProgressSummary, getCodebasePatternsForPrompt } from '../logs/index.js';
 import { performAutoCommit, renderCommitMessage } from './auto-commit.js';
 import type { AgentSwitchEntry } from '../logs/index.js';
-import { renderPrompt } from '../templates/index.js';
+import { renderPrompt, type ExtendedTemplateContext } from '../templates/index.js';
+import { resolveMemoryContextForTask } from '../memory/index.js';
 import { appendWithCharLimit as appendWithSharedCharLimit } from '../utils/buffer-limits.js';
 
 /**
@@ -165,26 +166,19 @@ function toMemorySafeAgentResult(agentResult: AgentExecutionResult): AgentExecut
 }
 
 /**
- * Build prompt for the agent based on task using the template system.
- * Falls back to a hardcoded default if template rendering fails.
- * Includes recent progress from previous iterations for context.
- * Includes PRD context if the tracker provides it.
- * Uses the tracker's getTemplate() method for plugin-owned templates.
+ * Build shared extended template context for both live iterations and prompt previews.
+ * Routes cross-session memory recall through the same fail-closed timeout/error path.
  */
-async function buildPrompt(
+export async function buildExtendedPromptContext(
   task: TrackerTask,
   config: RalphConfig,
   tracker?: TrackerPlugin
-): Promise<string> {
+): Promise<ExtendedTemplateContext> {
   // Load recent progress for context (last 5 iterations)
   const recentProgress = await getRecentProgressSummary(config, 5);
 
   // Load codebase patterns from progress.md (if any exist)
   const codebasePatterns = await getCodebasePatternsForPrompt(config);
-
-  // Get template from tracker plugin (new architecture: templates owned by plugins)
-  // Use optional call syntax since not all tracker plugins implement getTemplate
-  const trackerTemplate = tracker?.getTemplate?.();
 
   // Get PRD context if the tracker supports it
   const prdContext = await tracker?.getPrdContext?.();
@@ -196,13 +190,36 @@ async function buildPrompt(
       ? bvReasons.join('\n')
       : undefined;
 
-  // Build extended template context with PRD data and patterns
-  const extendedContext = {
+  // Opt-in, read-only cross-session recall (disabled by default; fail-closed on timeout/error)
+  const memoryResult = await resolveMemoryContextForTask(task, config);
+
+  return {
     recentProgress,
     codebasePatterns,
     prd: prdContext ?? undefined,
     selectionReason,
+    memoryContext: memoryResult.memoryContext || undefined,
   };
+}
+
+/**
+ * Build prompt for the agent based on task using the template system.
+ * Falls back to a hardcoded default if template rendering fails.
+ * Includes recent progress from previous iterations for context.
+ * Includes PRD context if the tracker provides it.
+ * Uses the tracker's getTemplate() method for plugin-owned templates.
+ */
+export async function buildPrompt(
+  task: TrackerTask,
+  config: RalphConfig,
+  tracker?: TrackerPlugin
+): Promise<string> {
+  // Get template from tracker plugin (new architecture: templates owned by plugins)
+  // Use optional call syntax since not all tracker plugins implement getTemplate
+  const trackerTemplate = tracker?.getTemplate?.();
+
+  // Build extended template context via shared fail-closed helper
+  const extendedContext = await buildExtendedPromptContext(task, config, tracker);
 
   // Use the template system (tracker template used if no custom/user override)
   const result = renderPrompt(task, config, undefined, extendedContext, trackerTemplate);
@@ -525,21 +542,8 @@ export class ExecutionEngine {
     // Get tracker template (if tracker provides one)
     const trackerTemplate = this.tracker.getTemplate?.();
 
-    // Get recent progress summary for context
-    const recentProgress = await getRecentProgressSummary(this.config, 5);
-
-    // Get codebase patterns from progress.md (if any exist)
-    const codebasePatterns = await getCodebasePatternsForPrompt(this.config);
-
-    // Get PRD context if the tracker supports it
-    const prdContext = await this.tracker.getPrdContext?.();
-
-    // Build extended template context with PRD data and patterns
-    const extendedContext = {
-      recentProgress,
-      codebasePatterns,
-      prd: prdContext ?? undefined,
-    };
+    // Build extended template context via shared fail-closed helper (identical to buildPrompt)
+    const extendedContext = await buildExtendedPromptContext(task, this.config, this.tracker);
 
     // Generate the prompt
     const result = renderPrompt(task, this.config, undefined, extendedContext, trackerTemplate);
@@ -1128,6 +1132,29 @@ export class ExecutionEngine {
 
     // Build prompt (includes recent progress context + tracker-owned template)
     const prompt = await buildPrompt(task, this.config, this.tracker ?? undefined);
+
+    // Abort cleanly if stop() arrived while building prompt / awaiting memory recall
+    if (this.shouldStop) {
+      const endedAt = new Date();
+      const interruptedResult: IterationResult = {
+        iteration,
+        status: 'interrupted',
+        task,
+        taskCompleted: false,
+        promiseComplete: false,
+        durationMs: endedAt.getTime() - startedAt.getTime(),
+        startedAt: startedAt.toISOString(),
+        endedAt: endedAt.toISOString(),
+      };
+      this.emit({
+        type: 'iteration:completed',
+        timestamp: endedAt.toISOString(),
+        result: interruptedResult,
+      });
+      this.applyPendingUserAgentSwap();
+      this.state.currentTask = null;
+      return interruptedResult;
+    }
 
     // Build agent flags
     const flags: string[] = [];

@@ -90,6 +90,32 @@ export const ParallelConfigSchema = z.object({
   targetBranch: z.string().min(1).optional(),
 });
 
+function isValidProjectString(value: string): boolean {
+  if (value.trim().length === 0) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isValidAuthTokenString(value: string): boolean {
+  if (value.length === 0) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code >= 0x7f) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Conflict resolution configuration schema for parallel execution
  */
@@ -101,6 +127,48 @@ export const ConflictResolutionConfigSchema = z.object({
   /** Maximum files to attempt AI resolution on per conflict (default: 10) */
   maxFiles: z.number().int().min(1).max(100).optional(),
 });
+
+/**
+ * Opt-in read-only Claude-Mem (:37777) cross-session recall configuration schema
+ */
+export const ClaudeMemConfigSchema = z
+  .object({
+    /** Enable cross-session memory recall in prompt templates (default: false) */
+    enabled: z.boolean().optional(),
+    /** Worker base URL (loopback-only unless allowRemote=true) */
+    baseUrl: z.string().min(1).optional(),
+    /** Project namespace for fail-closed isolation */
+    project: z
+      .string()
+      .min(1)
+      .refine(
+        isValidProjectString,
+        'Project name must be non-empty and cannot contain control characters.'
+      )
+      .optional(),
+    /** Read-only guard: writes/saves remain disabled (default: false) */
+    allowSave: z.literal(false).optional(),
+    /** Allow non-loopback https:// endpoints when explicitly opted in (default: false) */
+    allowRemote: z.boolean().optional(),
+    /** Bounded HTTP timeout in milliseconds (100-10000, default: 1500) */
+    timeoutMs: z.number().int().min(100).max(10000).optional(),
+    /** Maximum recalled observations included in memoryContext (1-10, default: 4) */
+    maxObservations: z.number().int().min(1).max(10).optional(),
+    /** Maximum characters per recalled observation snippet (80-1000, default: 280) */
+    maxSnippetChars: z.number().int().min(80).max(1000).optional(),
+    /** Maximum total characters for rendered memoryContext (200-8000, default: 1600) */
+    maxContextChars: z.number().int().min(200).max(8000).optional(),
+    /** Optional Bearer token (printable ASCII non-whitespace; omitted from /api/health) */
+    authToken: z
+      .string()
+      .min(1)
+      .refine(
+        isValidAuthTokenString,
+        'authToken must contain printable ASCII non-whitespace characters only.'
+      )
+      .optional(),
+  })
+  .strict();
 
 /**
  * Agent plugin configuration schema
@@ -232,6 +300,9 @@ export const StoredConfigSchema = z
 
     // Conflict resolution configuration for parallel execution
     conflictResolution: ConflictResolutionConfigSchema.optional(),
+
+    // Opt-in read-only Claude-Mem (:37777) cross-session recall
+    claudeMem: ClaudeMemConfigSchema.optional(),
   })
   .strict();
 

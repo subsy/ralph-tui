@@ -224,6 +224,11 @@ export abstract class BaseTrackerPlugin implements TrackerPlugin {
 **Dependencies**: {{dependsOn}}
 {{/if}}
 
+{{#if memoryContext}}
+## Cross-Session Memory
+{{memoryContext}}
+
+{{/if}}
 {{#if recentProgress}}
 ## Recent Progress
 {{recentProgress}}
